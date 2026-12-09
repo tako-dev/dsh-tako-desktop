@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-desktop-computer-use-win",
   "description": "Observation-only Windows computer use through the pinned dsh-computer-use-win MCP server",
-  "version": "0.2.2-rc.3",
+  "version": "0.2.2-rc.5",
   "icon": "./icon.svg",
   "os": [
     "win32"
