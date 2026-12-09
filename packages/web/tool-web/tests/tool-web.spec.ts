@@ -77,7 +77,7 @@ async function mountTools(opts: {
   if (opts.search) ctx.web.registerSearchProvider(opts.search)
   if (opts.fetchProvider) ctx.web.registerFetchProvider(opts.fetchProvider)
   const fiber = await ctx.plugin(ToolWeb, opts.config ?? {})
-  const agent = { id: SessionId('tool-web') } as Agent
+  const agent = { id: SessionId('tool-web'), session: { requestContext: () => undefined } } as Agent
   await ctx.plugin(Object.assign((inner: Context) => { createScope(inner, agent) }, { inject: ['tools'] }))
   let counter = 0
   const call = (name: string, args: unknown) => executeInStep(ctx, agent, { signal: testToolSignal, callId: ToolCallId(`call-${++counter}`), name, arguments: args })
