@@ -37,7 +37,7 @@ it('recognizes the fresh bundled Tako profile before the npm plugin is installed
     writeFileSync(join(dir, 'cordis.yml'), '[]\n')
     const profile: ProfileContext = {
       name: 'test', startedBundles: ['test-tako-bundle'], dir, patchPath: join(dir, 'cordis.patch.yml'),
-      installAnchor: join(home, 'package.json'), cwd: home, home, overlays: [], telemetryDisabledEnv: undefined,
+      installAnchor: join(home, 'package.json'), cwd: home, home, overlayPaths: [], telemetryDisabledEnv: undefined,
     }
     ctx = await boot('test', join(dir, 'cordis.yml'), readProfilePatches('test', profile), (root) => {
       root.provide('profileContext', profile)

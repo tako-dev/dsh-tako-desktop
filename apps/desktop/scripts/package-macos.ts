@@ -10,7 +10,9 @@ import {
   resolveMacOSNotarizationEnvironment,
   resolveMacOSSigningEnvironment,
 } from './desktop-release-environment.mjs'
-import { desktopUpdateMetadataFilename } from './desktop-auto-update-environment.mjs'
+import {
+  desktopUpdateMetadataFilename,
+} from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import {
   TAKO_DESKTOP_ARTIFACT_PREFIX,
   TAKO_DESKTOP_PRODUCT_NAME,

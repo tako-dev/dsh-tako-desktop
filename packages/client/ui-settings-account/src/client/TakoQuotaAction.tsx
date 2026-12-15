@@ -1,7 +1,7 @@
 /** Compact Tako balance and usage affordance in the Desktop sidebar footer. */
 import type { ReactNode } from 'react'
-import { IconGaugeOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconGaugeOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountSectionInjected, TakoQuotaView } from './AccountSection.tsx'
 import { formatBalance } from './formatBalance.ts'
 import { TakoLogo } from './TakoLogo.tsx'

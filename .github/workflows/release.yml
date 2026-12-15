@@ -38,7 +38,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: '24'
+  # package.json engines accept ^24.22.3 || >=26.13.1. Bare "24" can resolve
+  # below that floor, so pin the same range upstream CI uses.
+  NODE_VERSION: '^24.22.3'
   DSH_TELEMETRY_DISABLED: '1'
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   # A dry run may build a branch that is not tagged yet; everything else builds the tag that is being released.

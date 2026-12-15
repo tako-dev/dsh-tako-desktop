@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { IndexInjection, WebServer } from '@deepseek-ai/dsh-host-webserver'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { apply, CLIENT_TITLE_GLOBAL, Config, pluginOwnsTakoRoute, TAKO_PROFILE_GLOBAL } from '../src/index.ts'
@@ -31,8 +34,11 @@ describe('Tako provider catalog guard', () => {
     })))
     const ctx = new Context()
     contexts.push(ctx)
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LlmRuntime)
     ctx.provide('credentials', { resolve: async () => ({ value: 'test-key' }) } as never)
     apply(ctx, Config({ baseURL: 'https://tako.example', models: [{ id: 'known-model' }] }))
@@ -46,8 +52,11 @@ describe('Tako page bootstrap', () => {
   it('marks the Tako profile and retitles the Web client as DSH Tako', async () => {
     const ctx = new Context()
     contexts.push(ctx)
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LlmRuntime)
     ctx.provide('credentials', { resolve: async () => ({ value: 'test-key' }) } as never)
     apply(ctx, Config({ baseURL: 'https://tako.example', models: [{ id: 'known-model' }] }))
@@ -88,8 +97,11 @@ describe('Tako chat route yield', () => {
     })))
     const ctx = new Context()
     contexts.push(ctx)
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(LlmRuntime)
     ctx.provide('credentials', { resolve: async () => ({ value: 'test-key' }) } as never)
     if (options.settings !== undefined) {

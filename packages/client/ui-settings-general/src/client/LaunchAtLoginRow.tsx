@@ -1,7 +1,7 @@
 /** Desktop launch-at-login toggle; OS registration and confirmation stay in Electron. */
 import { useState } from 'react'
-import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DesktopLaunchAtLoginSource } from './desktop-launch-at-login-source.ts'
 import css from './LaunchAtLoginRow.module.css'
 

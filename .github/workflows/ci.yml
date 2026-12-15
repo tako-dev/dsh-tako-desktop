@@ -13,8 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # package.json engines accept ^22.19 || >=24; packaging and the official CI use Node 24.
-  NODE_VERSION: '24'
+  # package.json engines accept ^24.22.3 || >=26.13.1. Bare "24" can resolve
+  # below that floor, so pin the same range upstream CI uses.
+  NODE_VERSION: '^24.22.3'
   DSH_TELEMETRY_DISABLED: '1'
 
 jobs:

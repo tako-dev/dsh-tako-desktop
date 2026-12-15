@@ -9,10 +9,10 @@ import { TAKO_DESKTOP_CLI_COMMAND } from './tako-desktop-identity.mjs'
  * @param destination - Physical runtime/cli directory prepared for the application.
  * @param platform - Target Desktop operating system.
  */
-export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32'): void {
+export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32' | 'linux'): void {
   const name = platform === 'win32' ? `${TAKO_DESKTOP_CLI_COMMAND}.cmd` : TAKO_DESKTOP_CLI_COMMAND
   const command = join(destination, 'bin', name)
   mkdirSync(join(destination, 'bin'), { recursive: true })
   copyFileSync(join(import.meta.dirname, '..', 'cli', name), command)
-  if (platform === 'darwin') chmodSync(command, 0o755)
+  if (platform !== 'win32') chmodSync(command, 0o755)
 }
