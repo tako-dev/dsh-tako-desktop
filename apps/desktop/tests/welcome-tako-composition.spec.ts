@@ -37,11 +37,14 @@ it('recognizes the fresh bundled Tako profile before the npm plugin is installed
     writeFileSync(join(dir, 'cordis.yml'), '[]\n')
     const profile: ProfileContext = {
       name: 'test', startedBundles: ['test-tako-bundle'], dir, patchPath: join(dir, 'cordis.patch.yml'),
-      installAnchor: join(home, 'package.json'), cwd: home, home, overlays: [], telemetryDisabledEnv: undefined,
+      installAnchor: join(home, 'package.json'), cwd: home, home, overlayPaths: [], telemetryDisabledEnv: undefined,
     }
     ctx = await boot('test', join(dir, 'cordis.yml'), readProfilePatches('test', profile), (root) => {
       root.provide('profileContext', profile)
       root.provide('appReady', { onReady: (listener: () => void) => { listener(); return () => {} } })
+      // 0.3.0-rc.2 describes only ACTIVE plugins. system-prompt awaits this
+      // service; the welcome test only needs the credential namespace.
+      root.provide('sessionProjections', { register: async () => ({ dispose() {} }) })
       Object.assign(root.loader.builtins, {
         editor: ConfigEditor, settings: Settings, prompt: SystemPrompt, tools: ToolRuntime,
         llm: LlmRuntime, credentials: Credentials, tako: Tako,

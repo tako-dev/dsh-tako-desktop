@@ -45,6 +45,8 @@ async function bench(declare = true) {
   await ctx.plugin(SlotRegistry).await()
   const locale = localeStub()
   ctx.provide('locale', locale.service)
+  // The plugin injects `theme` because the whale reads the `useTheme` standard prop that service's owner publishes.
+  ctx.provide('theme', {} as never)
   const slots = ctx.get('slots') as SlotRegistry
   const declareHoles = () => slots.register({
     name: 'root',
@@ -62,8 +64,8 @@ describe('official browser-brand plugin', () => {
     expect(hostApply).not.toThrow()
   })
 
-  it('declares only the services it uses', () => {
-    expect(inject).toEqual(['slots', 'locale'])
+  it('declares the slot registry, the Tako dictionary, and the theme owner of the useTheme prop', () => {
+    expect(inject).toEqual(['slots', 'locale', 'theme'])
   })
 
   it('keeps local sidebar branding and provides the same blank-home feedback', async () => {

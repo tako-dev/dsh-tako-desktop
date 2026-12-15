@@ -8,7 +8,7 @@ import { PixelWhale } from './home-whale/PixelWhale.tsx'
 import { OfficialBrandMark, OfficialBrandName, TakoBrandMark, TakoBrandName, TakoHeroTitle } from './Brand.tsx'
 import { en, zh, type TakoBrandKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** DSH Tako hero copy. */
     'brand.tako': TakoBrandKey
@@ -21,8 +21,10 @@ const TAKO_PROFILE_GLOBAL = '__DSH_TAKO_PROFILE__'
 /** Dictionary namespace for the DSH Tako hero copy. */
 const TAKO_NS = 'brand.tako'
 
-/** Required services: the UI slot registry and the dictionary the DSH Tako hero reads. */
-export const inject = ['slots', 'locale']
+/** Required services: the UI slot registry, the dictionary the DSH Tako hero reads,
+ * and `theme`, whose owner publishes the `useTheme` prop the whale reads.
+ */
+export const inject = ['slots', 'locale', 'theme']
 
 /**
  * Fill the sidebar brand slots as one declaration-aware registration set, frame

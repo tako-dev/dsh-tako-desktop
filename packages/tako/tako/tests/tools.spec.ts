@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { applyTakoTools } from '../src/tools.ts'
 import type { TakoToolClient } from '../src/tools.ts'
@@ -18,8 +21,11 @@ type Mounted = { ctx: Context; call: (name: string, args: unknown) => Promise<To
 async function mount(client: TakoToolClient): Promise<Mounted> {
   const ctx = new Context()
   contexts.push(ctx)
+  await ctx.plugin(PersistedSessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
   applyTakoTools(ctx, client)
   let count = 0
   return {
@@ -48,7 +54,7 @@ describe('Tako model-facing tools', () => {
     } as TakoToolClient
     const { ctx, call } = await mount(client)
 
-    expect(ctx.tools.schemas().map(schema => schema.name)).toEqual(expect.arrayContaining([
+    expect(ctx.tools.getAll().map(schema => schema.name)).toEqual(expect.arrayContaining([
       'tako_search', 'tako_image', 'tako_transcribe', 'tako_speech',
       'tako_usage',
     ]))

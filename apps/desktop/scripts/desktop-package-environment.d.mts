@@ -1,14 +1,14 @@
 /** Select local test defaults or platform release settings without changing the caller's environment. */
 
 /**
- * Select local macOS test defaults without inheriting release settings.
+ * Select local unsigned build defaults without inheriting release settings.
  * A present `.env.macos` contributes only the download and tuning fields an unsigned build consumes;
  * its release and signing settings are ignored, and a missing file keeps the configuration-free defaults.
  * @param environment Parent environment, retained for build tools and networking.
  * @param appRoot Desktop application directory whose optional `.env.macos` supplies local download settings.
  * @returns Unsigned build environment with the DSH Tako application identifier and no update policy.
  */
-export function localMacOSPackageEnvironment(environment?: NodeJS.ProcessEnv, appRoot?: string): NodeJS.ProcessEnv
+export function localUnsignedPackageEnvironment(environment?: NodeJS.ProcessEnv, appRoot?: string): NodeJS.ProcessEnv
 
 /**
  * Read a machine preset when selected, otherwise the target's required dotenv; no ambient release fallback.
@@ -23,7 +23,7 @@ export function localMacOSPackageEnvironment(environment?: NodeJS.ProcessEnv, ap
  * @returns Isolated environment with file-owned release settings.
  */
 export function loadDesktopPackageEnvironment(
-  platform: 'win32' | 'darwin',
+  platform: 'win32' | 'darwin' | 'linux',
   environment?: NodeJS.ProcessEnv,
   appRoot?: string,
   options?: { unsigned?: boolean, prepareOnly?: boolean },
@@ -38,6 +38,6 @@ export function loadDesktopPackageEnvironment(
  */
 export function validateDesktopPackageEnvironment(
   environment: NodeJS.ProcessEnv,
-  target: { platform: 'win32' | 'darwin', arch: string },
+  target: { platform: 'win32' | 'darwin' | 'linux', arch: string },
   options?: { unsigned?: boolean, prepareOnly?: boolean, skipNotarization?: boolean },
 ): void

@@ -579,7 +579,7 @@ describe('im candidate package set', () => {
     mkdirSync(input, { recursive: true })
     const packs: [string, Record<string, unknown>, Record<string, string>][] = [
       ['dsh', { name: '@deepseek-ai/dsh', version: '0.2.2', dependencies: { '@deepseek-ai/dsh-base': '0.2.2' } }, { 'lib/index.js': '// dsh\n' }],
-      ['dsh-desktop-host', { name: '@deepseek-ai/dsh-desktop-host', version: '0.2.2' }, { 'lib/index.js': '// host\n', 'lib/cli.js': '// cli\n' }],
+      ['dsh-desktop-host', { name: '@deepseek-ai/dsh-desktop-host', version: '0.2.2' }, { 'lib/index.js': '// host\n', 'lib/cli.js': '// cli\n', 'cordis.patch.yml': '[]\n' }],
       ['dsh-base', { name: '@deepseek-ai/dsh-base', version: '0.2.2' }, { 'lib/index.js': '// base\n' }],
       ['dsh-tako', { name: '@deepseek-ai/dsh-tako', version: '0.2.2' }, { 'lib/index.js': '// tako\n' }],
     ]

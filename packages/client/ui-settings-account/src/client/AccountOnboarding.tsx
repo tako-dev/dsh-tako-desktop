@@ -1,6 +1,6 @@
 /** Account choice inside the model credential onboarding step. */
-import { useEffect } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { useCallback, useEffect } from 'react'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-models/client'
 import type { AccountSectionInjected } from './AccountSection.tsx'
 import { SignInDialog } from './SignInDialog.tsx'
@@ -18,7 +18,9 @@ export function AccountOnboarding({ complete, useApiKey, useAccount, useTheme, s
   useEffect(() => {
     if (account.takoMode !== true && account.view?.status === 'credential-stored') complete()
   }, [account.takoMode, account.view?.status, complete])
+  const closeDialog = useCallback((): void => { showLogin(false); complete() }, [complete, showLogin])
+  const signInWithApiKey = useCallback((): void => { showLogin(false); useApiKey() }, [showLogin, useApiKey])
   if (account.takoMode === true || !account.view || account.view.status === 'credential-stored') return null
   return <SignInDialog account={account} colorScheme={colorScheme} start={start} cancel={cancel} t={t}
-    close={() => { showLogin(false); complete() }} useApiKey={() => { showLogin(false); useApiKey() }} />
+    close={closeDialog} useApiKey={signInWithApiKey} />
 }

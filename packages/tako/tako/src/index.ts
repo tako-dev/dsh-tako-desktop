@@ -9,7 +9,7 @@ import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { isVolatile } from '@deepseek-ai/cosmokit'
 import z from '@deepseek-ai/schemastery'
-import { assertUsableApiKey, LlmError, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
+import { LlmError, resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
 import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
@@ -290,7 +290,29 @@ async function resolveCredential(ctx: Context, ref: CredentialRef): Promise<stri
   if (hit === undefined) {
     throw new LlmError(`tako: no API key for provider route "${PROVIDER}"; configure ${ref} in DSH credentials`, 'MISSING_CREDENTIAL')
   }
-  return assertUsableApiKey(hit.value, 'tako', ref)
+  return usableApiKey(hit.value, ref)
+}
+
+/**
+ * Reject a key that cannot travel in an HTTP header. rc.2 dropped the shared
+ * `assertUsableApiKey`; the transport rule it enforced stays here so a padded
+ * or non-ASCII key fails locally instead of as an opaque fetch error.
+ */
+function usableApiKey(raw: string, ref: CredentialRef): string {
+  const value = raw.trim()
+  if (value.length === 0) {
+    throw new LlmError(
+      `tako: the API key resolved from ${ref} is blank; set ${ref} to the raw key`,
+      'INVALID_CREDENTIAL',
+    )
+  }
+  if (!/^[\x21-\x7E]+$/.test(value)) {
+    throw new LlmError(
+      `tako: the API key resolved from ${ref} contains characters no HTTP header can carry; set ${ref} to the raw key alone`,
+      'INVALID_CREDENTIAL',
+    )
+  }
+  return value
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -388,8 +410,9 @@ export function apply(ctx: Context, config: Config): void {
       maxRequestImageBytes: 20 * 1024 * 1024,
       maxRequestImages: 50,
       imageOffloadCountQuantum: 10,
+      requestImageBudgetCount: 20,
       requestImagePixelBudget: 2048 * 2048,
-      requestImageMaxBytes: 1024 * 1024,
+      maxImageBytes: 1024 * 1024,
       retryPolicy: resolveRetryPolicy(raw.retryPolicy, 'tako.retryPolicy'),
       // `off` means the provider's default request shape: omit reasoning
       // entirely.  Sending an explicit `reasoning_effort=off` is rejected by

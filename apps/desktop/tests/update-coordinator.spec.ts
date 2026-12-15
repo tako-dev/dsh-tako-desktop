@@ -48,7 +48,7 @@ const coordinators: InstanceType<typeof DesktopUpdateCoordinator>[] = []
 afterEach(() => { for (const item of coordinators.splice(0)) item.dispose() })
 
 function fixture(
-  channel: 'nightly' | 'stable' = 'nightly',
+  channel: 'nightly' | 'stable' | 'develop' = 'nightly',
   version = '1.1.0-alpha.1',
   discard?: (updater: AppUpdater) => Promise<void>,
   compatibilityGate?: (candidateVersion: string) => Promise<void>,
@@ -76,7 +76,7 @@ function fixture(
   const coordinator = new DesktopUpdateCoordinator(
     (state) => { states.push(state); return state },
     beforeRestart, updater, () => true, () => version, downloadResult, channel, discard,
-    compatibilityGate, mirrorUrl,
+    compatibilityGate, undefined, mirrorUrl,
   )
   coordinators.push(coordinator)
   return {
@@ -284,7 +284,7 @@ it.each([new DesktopUpdatePreparationError('stop-failed', 'private diagnostic'),
 })
 
 
-it.each(['nightly', 'stable'] as const)('accepts newer prereleases on the selected %s channel', async (channel) => {
+it.each(['nightly', 'stable', 'develop'] as const)('accepts newer prereleases on the selected %s channel', async (channel) => {
   const f = fixture(channel, '1.0.0')
   expect(f.updater.channel).toBe(channel)
   expect(f.updater.allowPrerelease).toBe(true)
@@ -296,7 +296,7 @@ it.each(['nightly', 'stable'] as const)('accepts newer prereleases on the select
   }
 })
 
-it.each(['nightly', 'stable'] as const)('rejects older, equal and malformed versions on %s', async (channel) => {
+it.each(['nightly', 'stable', 'develop'] as const)('rejects older, equal and malformed versions on %s', async (channel) => {
   for (const version of ['0.9.0', '1.0.0-rc.1', '1.0.0', 'invalid']) {
     const f = fixture(channel, '1.0.0')
     f.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: true, updateInfo: { version } })
