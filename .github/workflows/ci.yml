@@ -65,7 +65,8 @@ jobs:
       - name: Tako and Desktop tests
         run: |
           pnpm exec vitest run --testTimeout=30000 \
-            apps/desktop \
+            apps/desktop/tests \
+            apps/desktop/scripts \
             packages/tako \
             packages/client/ui-brand-official \
             packages/client/ui-settings-account \

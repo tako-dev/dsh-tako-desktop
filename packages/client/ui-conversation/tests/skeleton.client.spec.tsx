@@ -462,7 +462,8 @@ describe('Hero chrome', () => {
   })
 
   it('shows an owner headline instead of the default headline and preview badge', () => {
-    const view = render(<HeroShell t={makeTranslate(en, commonEn)} renderSlot={(() => null) as never} headline="Review demo #42" />)
+    const renderSlot = vi.fn((_key: string, _owner: object, options?: { fallback?: ReactNode }) => options?.fallback ?? null)
+    const view = render(<HeroShell t={makeTranslate(en, commonEn)} renderSlot={renderSlot as never} headline="Review demo #42" />)
     expect(view.getByText('Review demo #42')).toBeTruthy()
     expect(view.queryByText('Into the Unknown')).toBeNull()
     expect(view.queryByText('Preview')).toBeNull()

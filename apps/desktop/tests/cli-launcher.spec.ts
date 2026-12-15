@@ -25,7 +25,7 @@ function fixture() {
   const resources = join(application, ...platform === 'darwin' ? ['Contents', 'Resources'] : ['resources'])
   const cli = join(resources, 'runtime', 'cli')
   prepareDesktopCli(cli, platform)
-  const executablePath = { darwin: ['Contents', 'MacOS', 'DSH Tako'], linux: ['deepseek-harness'], win32: ['DSH Tako.exe'] }[platform]
+  const executablePath = { darwin: ['Contents', 'MacOS', 'DSH Tako'], linux: ['DSH Tako'], win32: ['DSH Tako.exe'] }[platform]
   const electron = join(application, ...executablePath)
   mkdirSync(dirname(electron), { recursive: true })
   if (platform === 'win32') copyFileSync(process.execPath, electron)
