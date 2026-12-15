@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { desktopNodeEnvironment } from './node-environment.ts'
+import { ensureTakoComputerUseEnabled } from './tako-computer-use.ts'
 import { ensureTakoDefaultModel } from './tako-default-model.ts'
 import { installNpmDshTakoPlugin, restoreNpmDshTakoBundle } from './tako-npm-plugin.ts'
 import {
@@ -199,6 +200,7 @@ export function createPluginProfile(projectDir: string): void {
   restoreBundledTakoLayer(projectDir)
   restoreNpmDshTakoBundle(projectDir)
   ensureTakoDefaultModel(projectDir)
+  ensureTakoComputerUseEnabled(projectDir)
 }
 
 /** Bundled Tako provider. Do not drop this from the desktop profile (0.1.5). */

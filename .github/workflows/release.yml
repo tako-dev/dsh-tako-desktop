@@ -284,15 +284,15 @@ jobs:
 
       - name: Check packaging configuration and toolchain
         run: |
-          pnpm run package:desktop:win:x64:unsigned-release --check --with-im-candidate --computer-use-win
+          pnpm run package:desktop:win:x64:unsigned-release --check --with-im-candidate
           exit $LASTEXITCODE
 
-      # Every release installer carries the reviewed @xmanrui/dsh-im candidate and the
-      # observation-only computer-use bundle; the check and build both fail when the candidate
-      # descriptor is not release-eligible.
+      # Every release installer carries the reviewed @xmanrui/dsh-im candidate. The external
+      # observation-only computer-use bundle is no longer preinstalled; the check and build
+      # both fail when the candidate descriptor is not release-eligible.
       - name: Build installer and verify packaged runtime
         run: |
-          pnpm run package:desktop:win:x64:unsigned-release --with-im-candidate --computer-use-win
+          pnpm run package:desktop:win:x64:unsigned-release --with-im-candidate
           exit $LASTEXITCODE
 
       - name: Install, launch, and uninstall the built installer
