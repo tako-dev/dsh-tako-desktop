@@ -592,7 +592,6 @@ async function main(): Promise<void> {
           segmentBytes: 256 * 1024, recordBytes: 4096, queuedBytes: 64 * 1024,
         })
         operationJournal.enqueue(JSON.stringify(record))
-        operationJournal.enqueue(JSON.stringify(record))
       },
       browser: browserGuests.sharing,
     })

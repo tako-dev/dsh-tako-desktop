@@ -415,7 +415,7 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
   }) | undefined
   constructor(publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: () => Promise<boolean>,
     _updater: unknown, _enabled: unknown, _version: unknown, _downloadResult: unknown, channel: 'nightly' | 'stable' | 'develop',
-    _discard?: unknown, feedState?: () => {
+    _discard?: unknown, _compatibilityGate?: unknown, feedState?: () => {
       readonly configVersion: string
       readonly unlocked: boolean
       readonly bundledDshVersion?: string
@@ -2988,7 +2988,7 @@ describe('desktop main startup', () => {
         reason: 'bundle', phase: 'started', target: 'test', stage: 'enable' } })!
     harness.hosts[0]!.options.onPluginOperation!(record)
     const file = join(harness.app.getPath('userData'), 'plugin-operations', 'operations.jsonl')
-    await vi.waitFor(() => { expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(record) })
+    await vi.waitFor(() => { expect(JSON.parse(readFileSync(file, 'utf8').trim().split('\n')[0]!)).toEqual(record) })
     expect(existsSync(join(harness.app.getPath('logs'), 'plugin-operations'))).toBe(false)
   })
 
