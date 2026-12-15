@@ -21,7 +21,9 @@ const TAKO_PROFILE_GLOBAL = '__DSH_TAKO_PROFILE__'
 /** Dictionary namespace for the DSH Tako hero copy. */
 const TAKO_NS = 'brand.tako'
 
-/** Required services: the UI slot registry, the dictionary the DSH Tako hero reads, and `theme`, whose owner publishes the `useTheme` prop the whale reads. */
+/** Required services: the UI slot registry, the dictionary the DSH Tako hero reads,
+ * and `theme`, whose owner publishes the `useTheme` prop the whale reads.
+ */
 export const inject = ['slots', 'locale', 'theme']
 
 /**

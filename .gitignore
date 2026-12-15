@@ -51,9 +51,13 @@ worktrees/
 .typert-*/
 native/system/test/bin/
 # Stray build output: the Electron main bundle belongs under apps/desktop/lib,
-# and tsc emit must never land beside package sources.
+# and tsc emit must never land beside package sources. The three hand-written
+# client loader entries are source, not emit, and stay tracked.
 /main.js
 packages/*/*/src/**/*.js
+!packages/client/ui-primitives/src/index.js
+!packages/client/ui-slots/src/index.js
+!packages/client/ui-dockkit/src/index.js
 packages/*/*/src/**/*.js.map
 packages/*/*/src/**/*.d.ts.map
 

@@ -57,7 +57,10 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Services required by account settings; `uiResponsive` owns the desktop introduction's `useMediaQuery` prop. Tako profiles also read `remote.credentials` and `remote.session`. */
+/** Services required by account settings.
+ * `uiResponsive` owns the desktop introduction's `useMediaQuery` prop.
+ * Tako profiles also read `remote.credentials` and `remote.session`.
+ */
 export const inject = [
   'slots', 'locale', 'remote', 'remote.account', 'remote.credentials', 'remote.session', 'remote.models', 'theme', 'configForms', 'remoteAccess', 'uiResponsive',
 ]

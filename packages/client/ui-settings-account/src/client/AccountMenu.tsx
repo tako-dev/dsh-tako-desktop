@@ -1,7 +1,8 @@
 /** Sidebar account launcher and locally authoritative sign-out action. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineRegular, IconSettingsOutlineMedium, IconSettingsOutlineRegular, IconUserOutlineRegular,
+  Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineRegular,
+  IconSettingsOutlineMedium, IconSettingsOutlineRegular, IconUserOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountSectionInjected } from './AccountSection.tsx'

@@ -1,5 +1,5 @@
 /** Desktop launch-at-login toggle; OS registration and confirmation stay in Electron. */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DesktopLaunchAtLoginSource } from './desktop-launch-at-login-source.ts'
@@ -20,6 +20,10 @@ export function LaunchAtLoginRow({ useLaunchAtLogin, select, t }:
   PropsRuntime<'settings.general.item'> & PropsLocale<'settings'> & InjectFace<LaunchAtLoginRowInjected>) {
   const { state, failed, pending } = useLaunchAtLogin(value => value)
   const [busy, setBusy] = useState(false)
+  const onChange = useCallback((next: boolean) => {
+    setBusy(true)
+    void select(next).finally(() => { setBusy(false) })
+  }, [select])
   if (state?.supported === false) return null
   return <div className={css.row}>
     <div>
@@ -29,9 +33,6 @@ export function LaunchAtLoginRow({ useLaunchAtLogin, select, t }:
     </div>
     <Switch checked={pending ?? state?.enabled ?? false} disabled={busy || state === undefined}
       label={t('desktop.launchAtLogin.title')}
-      onChange={(next) => {
-        setBusy(true)
-        void select(next).finally(() => { setBusy(false) })
-      }} />
+      onChange={onChange} />
   </div>
 }

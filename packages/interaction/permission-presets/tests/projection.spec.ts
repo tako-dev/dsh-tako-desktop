@@ -86,7 +86,7 @@ describe('permissions projection unit', () => {
     session.append('turn/start', { turn: 2 })
     expect(changes.filter(change => change.key === 'permissions')).toEqual(permissionChanges)
     expect(permissionState(ctx, session).turnStarted).toBe(true)
-    expect(ctx.sessionProjections.snapshot(session).values.permissions).toEqual({ currentValue: 'danger-full-access' })
+    expect(ctx.sessionProjections.getProjections(session).values.permissions).toEqual({ currentValue: 'danger-full-access' })
   })
 
   it('projects custom as a current value when the knobs match no preset', async () => {
@@ -129,13 +129,13 @@ describe('permissions projection unit', () => {
     const { ctx, session } = await harness()
     const fiber = await mountAuto(ctx)
     ctx.permissionPresets.set(session, AUTO_PRESET)
-    expect(ctx.sessionProjections.snapshot(session).values.permissions).toEqual({ currentValue: AUTO_PRESET })
+    expect(ctx.sessionProjections.getProjections(session).values.permissions).toEqual({ currentValue: AUTO_PRESET })
     const beforeSeq = session.seq
     await fiber.dispose()
-    expect(ctx.sessionProjections.snapshot(session).values.permissions).toEqual({ currentValue: 'custom' })
+    expect(ctx.sessionProjections.getProjections(session).values.permissions).toEqual({ currentValue: 'custom' })
     expect(session.seq).toBe(beforeSeq)
     await mountAuto(ctx)
-    expect(ctx.sessionProjections.snapshot(session).values.permissions).toEqual({ currentValue: AUTO_PRESET })
+    expect(ctx.sessionProjections.getProjections(session).values.permissions).toEqual({ currentValue: AUTO_PRESET })
     expect(session.seq).toBe(beforeSeq)
   })
 

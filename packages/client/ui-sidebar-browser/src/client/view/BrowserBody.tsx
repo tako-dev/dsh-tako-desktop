@@ -77,6 +77,9 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const submit = (event: SyntheticEvent): void => { event.preventDefault(); loadUrl(tab.id, draft) }
 
   const restoreTab = useCallback((): void => { restore(tab.id) }, [restore, tab.id])
+  const toggleSharing = useCallback((): void => {
+    setShared(tab.id, frame.sharing !== 'shared')
+  }, [setShared, tab.id, frame.sharing])
 
   return (
     <div className={css.root}>
@@ -113,7 +116,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       {frame.sharing !== undefined && <div className={css.sharing}>
         <span role="status">{t(frame.sharing === 'shared' ? 'sharing.active' : 'sharing.isolated')}</span>
         <Button variant="outline" size="sm" disabled={frame.sharingPending === true}
-          onClick={() => { setShared(tab.id, frame.sharing !== 'shared') }}>
+          onClick={toggleSharing}>
           {t(frame.sharing === 'shared' ? 'sharing.stop' : 'sharing.start')}
         </Button>
       </div>}

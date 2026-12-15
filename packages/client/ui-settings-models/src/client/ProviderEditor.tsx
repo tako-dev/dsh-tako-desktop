@@ -318,13 +318,20 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     : retryPolicyFailure(schema, retryNode, schema.getPath(draft, ['retryPolicy']), retryDefaults, t)
   const pruneCapacityOverride = (value: Record<string, unknown>, id: string): Record<string, unknown> =>
     Object.keys(overrideRecord(value[id])).length === 0 ? schema.deletePath(value, [id]) : value
-  const setCapacityOverride = (id: string, field: CapacityField, value: number | undefined): void => {
+  const setCapacityOverride = useCallback((id: string, field: CapacityField, value: number | undefined): void => {
     setCapacityDraft((current) => {
       const path = [id, field]
       const next = value === undefined ? schema.deletePath(current, path) : schema.setPath(current, path, value)
       return pruneCapacityOverride(next, id)
     })
-  }
+  }, [schema])
+  const resetCapacityOverride = useCallback((id: string): void => {
+    setCapacityDraft((current) => {
+      const next = schema.deletePath(schema.deletePath(current,
+        [id, 'contextWindow']), [id, 'maxTokens'])
+      return pruneCapacityOverride(next, id)
+    })
+  }, [schema])
   const keyFailure = apiKeyFailure(keyText)
   // What a probe or a write must carry: the typed key with paste whitespace
   // removed. A blank field yields an empty string, which both call sites read
@@ -623,13 +630,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                     disabled={disabled}
                     t={t}
                     onFieldChange={setCapacityOverride}
-                    onReset={(id) => {
-                      setCapacityDraft((current) => {
-                        const next = schema.deletePath(schema.deletePath(current,
-                          [id, 'contextWindow']), [id, 'maxTokens'])
-                        return pruneCapacityOverride(next, id)
-                      })
-                    }}
+                    onReset={resetCapacityOverride}
                   />
                 ) : (
                   <ModelListEditor
