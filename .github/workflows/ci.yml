@@ -63,18 +63,18 @@ jobs:
       # that carry DSH Tako branding, account, and profile changes.
       # Packaging-config tests load electron-builder and can exceed vitest's 5 s default on 4-core runners.
       - name: Tako and Desktop tests
-        run: >-
-          pnpm exec vitest run --testTimeout=30000
-          apps/desktop
-          packages/tako
-          packages/client/ui-brand-official
-          packages/client/ui-settings-account
-          packages/client/ui-conversation
-          packages/client/ui-layout
-          packages/boot/app-boot
-          scripts/tako-build-graph.spec.ts
-          scripts/tako-removed-upstream-paths.spec.ts
-          scripts/client-build-environment.client.spec.ts
+        run: |
+          pnpm exec vitest run --testTimeout=30000 \
+            apps/desktop \
+            packages/tako \
+            packages/client/ui-brand-official \
+            packages/client/ui-settings-account \
+            packages/client/ui-conversation \
+            packages/client/ui-layout \
+            packages/boot/app-boot \
+            scripts/tako-build-graph.spec.ts \
+            scripts/tako-removed-upstream-paths.spec.ts \
+            scripts/client-build-environment.client.spec.ts
 
   windows-install-smoke:
     name: Windows release installer smoke
