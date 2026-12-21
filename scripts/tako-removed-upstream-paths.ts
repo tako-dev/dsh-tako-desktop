@@ -10,6 +10,7 @@ const REMOVED_UPSTREAM_PREFIXES = [
   '.github/workflows/',
   '.github/issue-management/',
   '.github/review-ownership/',
+  '.github/stale-pull-requests/',
   '.github/preview-sizing/',
   '.github/ISSUE_TEMPLATE/',
 ] as const
@@ -20,6 +21,7 @@ const REMOVED_UPSTREAM_FILES = new Set([
   'scripts/ci-compatible-selfhosted.spec.ts',
   'scripts/desktop-package-source.spec.ts',
   'scripts/desktop-publish-workflow.spec.ts',
+  'scripts/linux-package-workflow.spec.ts',
   'scripts/macos-package-workflow.spec.ts',
   'scripts/preview-workflow.spec.ts',
   'scripts/windows-package-workflow.spec.ts',
