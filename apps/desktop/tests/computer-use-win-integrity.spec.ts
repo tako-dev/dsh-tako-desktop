@@ -23,7 +23,7 @@ import { parseDesktopPackageInvocation } from '../scripts/package-target.ts'
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
 
-function record(name: string, version = '0.3.0-rc.2'): DesktopCorePackageRecord {
+function record(name: string, version = '0.3.0-rc.4'): DesktopCorePackageRecord {
   return {
     name, version,
     file: `${name.replace(/^@deepseek-ai\//, 'deepseek-ai-').replace('/', '-')}-${version}.tgz`,
@@ -110,7 +110,7 @@ function packed(name: string, manifest: Record<string, unknown> = {}): PackedDes
 }
 
 describe('selectDesktopPackageClosure opt-in root', () => {
-  const carrier = packed(DESKTOP_COMPUTER_USE_WIN_PACKAGE, { os: ['win32'], version: '0.3.0-rc.2' })
+  const carrier = packed(DESKTOP_COMPUTER_USE_WIN_PACKAGE, { os: ['win32'], version: '0.3.0-rc.4' })
   const available = new Map<string, PackedDesktopPackage>([
     packed('@deepseek-ai/dsh'),
     packed(DESKTOP_HOST_PACKAGE),
