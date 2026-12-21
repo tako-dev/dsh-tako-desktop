@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "package": "@xmanrui/dsh-im",
-  "version": "5.10.0",
-  "integrity": "sha512-gWM3D3Rq6z3Plh1nFFfrV1FKKGm1OWpjWGSgUZXjqbmt/xQ+AVT/M6YFV3hpnMjXTKxzDvrPUo01Nl1FarDdkQ==",
-  "archiveUrl": "https://registry.npmjs.org/@xmanrui/dsh-im/-/dsh-im-5.10.0.tgz",
-  "archiveFile": "dsh-im-5.10.0.tgz",
-  "lockSha256": "7f6798771352c626970783a65edeb301909fc4747ded8c4901e2ab96c7396007",
-  "manifestSha256": "122c1120e6f8653c6250ea4e656c1ec7811ef90c3cde0008f1c611f07e071509",
+  "version": "5.14.1",
+  "integrity": "sha512-48fShU0fJuwi0ivadd0uYmapxRM4Oqre/Ch+xmcksSlKW2gA8SLPzoyegcXiU7zySk+dYDXi1PJPLY6REs7/lA==",
+  "archiveUrl": "https://registry.npmjs.org/@xmanrui/dsh-im/-/dsh-im-5.14.1.tgz",
+  "archiveFile": "dsh-im-5.14.1.tgz",
+  "lockSha256": "1612073419f1a8176898047d11a923b8b6b7b03ab8b444231c83f7dae6218f87",
+  "manifestSha256": "33c2ec5d59373365103476127f2c69b60244accd85e05c0d9c3f3a4a40890eca",
   "workspaceSha256": "0b6e92e4394a751d71c75bb464ae3c034864a61679c52e5c14907cb35dc38a46",
   "releaseEligible": true,
   "blockers": []

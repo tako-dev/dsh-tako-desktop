@@ -40,7 +40,7 @@ function tempRoot(): string {
   return root
 }
 
-const CANDIDATE_VERSION = '5.10.0'
+const CANDIDATE_VERSION = '5.14.1'
 const ARCHIVE_FILE = `dsh-im-${CANDIDATE_VERSION}.tgz`
 
 /** A minimal ustar tarball packing `package/package.json` plus extra members. */
@@ -210,8 +210,9 @@ describe('im candidate verification', () => {
   })
 
   it('accepts peer-suffixed resolutions and nested optional dependencies', () => {
+    const version = `${CANDIDATE_VERSION}(debug@4.4.3)`
     const lock = lockfile({
-      version: '5.10.0(debug@4.4.3)',
+      version,
       dependencies: { 'dep-a': '1.0.0' },
       packages: {
         [`${IM_CANDIDATE_PACKAGE}@${CANDIDATE_VERSION}`]: { integrity: 'sha512-root' },
@@ -220,7 +221,7 @@ describe('im candidate verification', () => {
         'debug@4.4.3': { integrity: 'sha512-d' },
       },
       snapshots: {
-        [`${IM_CANDIDATE_PACKAGE}@5.10.0(debug@4.4.3)`]: {
+        [`${IM_CANDIDATE_PACKAGE}@${version}`]: {
           dependencies: { 'dep-a': '1.0.0', 'dep-b': 'dep-b@2.0.0' },
           optionalDependencies: { 'debug': '4.4.3' },
         },
