@@ -358,6 +358,7 @@ jobs:
           sparse-checkout: |
             .github
             apps/desktop/scripts
+            apps/desktop/optional-plugins/dsh-im
 
       - uses: actions/setup-node@v7.0.0
         with:
