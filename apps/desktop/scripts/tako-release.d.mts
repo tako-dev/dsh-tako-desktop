@@ -102,6 +102,7 @@ export function renderTakoReleaseNotes(template: string, version: string, macMod
  * Request GitHub's version-specific PR/changelog summary for the exact built commit.
  * @param source - Checked-out release identity.
  * @param fetchImpl - HTTP implementation for isolated tests.
+ * @param options - Optional bundled IM notice override or path to a notice file.
  * @returns Change summary and source references, without credentials; failures stop publication.
  */
 export function generateTakoReleaseDetails(source: {
@@ -109,9 +110,14 @@ export function generateTakoReleaseDetails(source: {
   version: string
   commit: string
   runtimeVersion: string
-}, fetchImpl?: typeof fetch): Promise<string>
+}, fetchImpl?: typeof fetch, options?: { notice?: string; noticePath?: string }): Promise<string>
 
-export function readBundledImReleaseNotice(): string
+/**
+ * Read the user-facing notice for the bundled IM plugin from the checked-out workspace.
+ * @param noticePath - Optional path to the notice file; defaults to `apps/desktop/optional-plugins/dsh-im/RELEASE-NOTICE.md`.
+ * @returns Trimmed notice text, or an empty string when the file does not exist.
+ */
+export function readBundledImReleaseNotice(noticePath?: string): string
 
 /**
  * Replace the release version in an asset name so the same artifact can be compared across releases.

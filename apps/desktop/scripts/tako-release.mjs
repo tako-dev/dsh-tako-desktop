@@ -5,7 +5,7 @@
  * credential values.
  */
 
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util'
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const IDENTITY_SOURCE = join(APP_ROOT, 'scripts', 'tako-desktop-identity.mjs')
 const ARTIFACT_PREFIX = 'DSH-Tako'
-const BUNDLED_IM_RELEASE_NOTICE = 'apps/desktop/optional-plugins/dsh-im/RELEASE-NOTICE.md'
+const BUNDLED_IM_RELEASE_NOTICE = join(APP_ROOT, 'optional-plugins', 'dsh-im', 'RELEASE-NOTICE.md')
 const STABLE_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u
 const DEVELOPER_ID_PREFIX = 'Developer ID Application: '
 
@@ -280,9 +280,10 @@ export function renderTakoReleaseNotes(template, version, macMode, details = '')
  * Failures stop publication instead of producing a release with missing change sources.
  * @param {{ repository: string, version: string, commit: string, runtimeVersion: string }} source - Checked-out release identity.
  * @param {typeof fetch} [fetchImpl] - HTTP implementation for isolated tests.
+ * @param {{ notice?: string, noticePath?: string }} [options] - Optional bundled IM notice override or path to a notice file.
  * @returns {Promise<string>} Change summary and source references, without credentials.
  */
-export async function generateTakoReleaseDetails(source, fetchImpl = fetch) {
+export async function generateTakoReleaseDetails(source, fetchImpl = fetch, options = {}) {
   if (!/^[\w.-]+\/[\w.-]+$/u.test(source.repository)
     || !STABLE_VERSION.test(source.version) || !/^[a-f\d]{40}$/u.test(source.commit)
     || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/u.test(source.runtimeVersion)) {
@@ -301,7 +302,9 @@ export async function generateTakoReleaseDetails(source, fetchImpl = fetch) {
     throw new Error('tako release: GitHub returned no version-specific change summary')
   }
   const repositoryUrl = `https://github.com/${source.repository}`
-  const imNotice = readBundledImReleaseNotice()
+  const imNotice = options.notice === undefined
+    ? readBundledImReleaseNotice(options.noticePath)
+    : options.notice.trim()
   return [
     '## 本次变更与来源 / Changes and sources', '', generated.body.trim(), '',
     ...(imNotice === '' ? [] : [imNotice, '']),
@@ -312,21 +315,22 @@ export async function generateTakoReleaseDetails(source, fetchImpl = fetch) {
 }
 
 /**
- * User-facing notice for the bundled IM plugin, read from the exact commit being published.
+ * Read the user-facing notice for the bundled IM plugin from the checked-out workspace.
  * An absent file means this release has no notice; a present file must be non-empty.
- * Spawn is used directly because the repository's git wrapper rewrites command failures.
- * @returns {string} Notice text, or an empty string when the release has none.
+ * @param {string} [noticePath] - Optional path to the notice file; defaults to `apps/desktop/optional-plugins/dsh-im/RELEASE-NOTICE.md`.
+ * @returns {string} Trimmed notice text, or an empty string when the file does not exist.
  */
-export function readBundledImReleaseNotice() {
-  const repositoryRoot = resolve(APP_ROOT, '..', '..')
-  const shown = spawnSync('git', ['show', `HEAD:${BUNDLED_IM_RELEASE_NOTICE}`], { cwd: repositoryRoot, encoding: 'utf8' })
-  if (shown.status === 0) {
-    if (shown.stdout.trim() === '') throw new Error('tako release: the bundled IM notice is empty')
-    return shown.stdout.trim()
+export function readBundledImReleaseNotice(noticePath = BUNDLED_IM_RELEASE_NOTICE) {
+  let raw
+  try {
+    raw = readFileSync(noticePath, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return ''
+    throw new Error(`tako release: unable to read the bundled IM notice: ${error instanceof Error ? error.message : String(error)}`)
   }
-  const missing = /fatal: path '[^']*' (?:exists on disk, but not in 'HEAD'|does not exist in 'HEAD')/u
-  if (missing.test(shown.stderr)) return ''
-  throw new Error(`tako release: unable to read the bundled IM notice (${shown.stderr.trim() || 'git show failed'})`)
+  const notice = raw.trim()
+  if (notice === '') throw new Error('tako release: the bundled IM notice is empty')
+  return notice
 }
 
 /** Regular-file sizes in one flat release directory, ignoring the checksum file it will regenerate. */

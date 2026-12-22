@@ -498,22 +498,64 @@ describe('release notes', () => {
   })
 })
 
+describe('bundled IM release notice', () => {
+  it('checks out the bundled IM notice directory in the publish job sparse checkout', () => {
+    interface Step { uses?: string; with?: Record<string, string | boolean> }
+    interface Job { steps: Step[] }
+    const release = load(readFileSync(join(REPOSITORY_ROOT, '.github/workflows/release.yml'), 'utf8')) as { jobs: Record<string, Job> }
+    const checkout = release.jobs.publish!.steps.find(step => step.uses?.startsWith('actions/checkout@'))
+    const paths = String(checkout?.with?.['sparse-checkout'] ?? '')
+      .split(/\r?\n/u)
+      .map(line => line.trim())
+      .filter(Boolean)
+    expect(paths).toContain('.github')
+    expect(paths).toContain('apps/desktop/scripts')
+    expect(paths).toContain('apps/desktop/optional-plugins/dsh-im')
+  })
+
+  it('returns an empty string when the notice file is absent', () => {
+    const dir = temporary()
+    expect(readBundledImReleaseNotice(join(dir, 'RELEASE-NOTICE.md'))).toBe('')
+  })
+
+  it('rejects an empty or whitespace-only notice file', () => {
+    const dir = temporary()
+    const emptyPath = join(dir, 'empty.md')
+    const whitespacePath = join(dir, 'whitespace.md')
+    writeFileSync(emptyPath, '')
+    writeFileSync(whitespacePath, '  \n\t \n')
+    expect(() => readBundledImReleaseNotice(emptyPath)).toThrow('bundled IM notice is empty')
+    expect(() => readBundledImReleaseNotice(whitespacePath)).toThrow('bundled IM notice is empty')
+  })
+
+  it('rejects non-ENOENT read errors such as a directory path', () => {
+    const dir = temporary()
+    expect(() => readBundledImReleaseNotice(dir)).toThrow('unable to read the bundled IM notice')
+  })
+
+  it('returns trimmed notice text from a valid non-empty file', () => {
+    const dir = temporary()
+    const noticePath = join(dir, 'RELEASE-NOTICE.md')
+    writeFileSync(noticePath, '\n  > Bundled notice line  \n\n')
+    expect(readBundledImReleaseNotice(noticePath)).toBe('> Bundled notice line')
+  })
+})
+
 describe('version-specific release details', () => {
   const source = { repository: 'tako-dev/dsh-tako-desktop', version: '0.1.46', commit: 'a'.repeat(40), runtimeVersion: '0.2.1-rc.5' }
 
-  it('uses the exact build commit and includes change links and runtime source', async () => {
+  it('matches the expected layout byte-for-byte when no bundled IM notice is present', async () => {
     const calls: { url: string; body: string }[] = []
     const fetchImpl: typeof fetch = async (input, init) => {
       if (typeof input !== 'string' || typeof init?.body !== 'string') throw new Error('expected JSON request')
       calls.push({ url: input, body: init.body })
       return Response.json({ body: "## What's Changed\n* Copy report path in https://github.com/tako-dev/dsh-tako-desktop/pull/31" })
     }
-    const details = await generateTakoReleaseDetails(source, fetchImpl)
+    const missingNoticePath = join(temporary(), 'RELEASE-NOTICE.md')
+    const details = await generateTakoReleaseDetails(source, fetchImpl, { noticePath: missingNoticePath })
     expect(calls).toEqual([{ url: 'https://api.github.com/repos/tako-dev/dsh-tako-desktop/releases/generate-notes',
       body: JSON.stringify({ tag_name: 'v0.1.46', target_commitish: source.commit }) }])
-    const notice = readBundledImReleaseNotice()
     const expected = readFileSync(join(APP_ROOT, 'tests/expected/tako-release-details.txt'), 'utf8')
-      .replace('\n- Tako 源码', `\n${notice}\n\n- Tako 源码`)
     expect(details).toBe(expected)
     expect(details).toContain('/pull/31')
     expect(details).toContain(`/commit/${source.commit}`)
@@ -521,16 +563,20 @@ describe('version-specific release details', () => {
     expect(details).toContain(`/blob/${source.commit}/package.json`)
     const template = readFileSync(join(REPOSITORY_ROOT, '.github/tako-release-notes.md'), 'utf8')
     expect(renderTakoReleaseNotes(template, source.version, 'signed', details)).toContain(details)
+    expect(await generateTakoReleaseDetails(source, fetchImpl, { notice: '' })).toBe(expected)
   })
 
-  it('puts the committed bundled messaging notice ahead of the source links', async () => {
+  it('places the committed bundled IM notice after What\'s Changed and ahead of the source links', async () => {
     const fetchImpl: typeof fetch = async () => Response.json({ body: "## What's Changed\n* Update the bundled messaging plugin" })
     const details = await generateTakoReleaseDetails(source, fetchImpl)
     const notice = readBundledImReleaseNotice()
+    expect(notice).toContain('DSH-IM 5.14.1')
     expect(notice).toContain('自动进入发送队列')
     expect(notice).toContain('Only show files you intend to send')
     expect(details).toContain(notice)
+    expect(details.indexOf(notice)).toBeGreaterThan(details.indexOf("## What's Changed"))
     expect(details.indexOf(notice)).toBeLessThan(details.indexOf('- Tako 源码'))
+    expect(details).toContain(`\n\n${notice}\n\n- Tako 源码`)
   })
 
   it('stops rather than publishing missing or invalid change details', async () => {

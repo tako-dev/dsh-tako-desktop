@@ -1,1 +1,1 @@
-> **内置即时通讯 / Bundled messaging:** 升级后，在已有接收方的即时通讯对话中展示本机文件时，该文件会自动进入发送队列。请只展示你打算发给对方的文件。After this update, showing a local file in a messaging conversation that already has a recipient adds that file to the send queue. Only show files you intend to send.
+> **内置即时通讯 / Bundled messaging:** 自内置 DSH-IM 5.14.1 起，在已有接收方的即时通讯对话中展示本机文件时，该文件会自动进入发送队列。请只展示你打算发给对方的文件。Since bundled DSH-IM 5.14.1, showing a local file in a messaging conversation that already has a recipient adds that file to the send queue. Only show files you intend to send.
