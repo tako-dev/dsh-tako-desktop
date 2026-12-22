@@ -12,6 +12,7 @@ import {
   compareTakoReleaseSizes,
   createTakoWindowsManualArchive,
   generateTakoReleaseDetails,
+  readBundledImReleaseNotice,
   readTakoDesktopVersionSource,
   renderTakoMacOSReleaseEnvironment,
   renderTakoReleaseNotes,
@@ -510,13 +511,26 @@ describe('version-specific release details', () => {
     const details = await generateTakoReleaseDetails(source, fetchImpl)
     expect(calls).toEqual([{ url: 'https://api.github.com/repos/tako-dev/dsh-tako-desktop/releases/generate-notes',
       body: JSON.stringify({ tag_name: 'v0.1.46', target_commitish: source.commit }) }])
-    expect(details).toBe(readFileSync(join(APP_ROOT, 'tests/expected/tako-release-details.txt'), 'utf8'))
+    const notice = readBundledImReleaseNotice()
+    const expected = readFileSync(join(APP_ROOT, 'tests/expected/tako-release-details.txt'), 'utf8')
+      .replace('\n- Tako 源码', `\n${notice}\n\n- Tako 源码`)
+    expect(details).toBe(expected)
     expect(details).toContain('/pull/31')
     expect(details).toContain(`/commit/${source.commit}`)
     expect(details).toContain('0.2.1-rc.5')
     expect(details).toContain(`/blob/${source.commit}/package.json`)
     const template = readFileSync(join(REPOSITORY_ROOT, '.github/tako-release-notes.md'), 'utf8')
     expect(renderTakoReleaseNotes(template, source.version, 'signed', details)).toContain(details)
+  })
+
+  it('puts the committed bundled messaging notice ahead of the source links', async () => {
+    const fetchImpl: typeof fetch = async () => Response.json({ body: "## What's Changed\n* Update the bundled messaging plugin" })
+    const details = await generateTakoReleaseDetails(source, fetchImpl)
+    const notice = readBundledImReleaseNotice()
+    expect(notice).toContain('自动进入发送队列')
+    expect(notice).toContain('Only show files you intend to send')
+    expect(details).toContain(notice)
+    expect(details.indexOf(notice)).toBeLessThan(details.indexOf('- Tako 源码'))
   })
 
   it('stops rather than publishing missing or invalid change details', async () => {

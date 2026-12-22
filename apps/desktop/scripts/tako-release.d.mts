@@ -111,6 +111,8 @@ export function generateTakoReleaseDetails(source: {
   runtimeVersion: string
 }, fetchImpl?: typeof fetch): Promise<string>
 
+export function readBundledImReleaseNotice(): string
+
 /**
  * Replace the release version in an asset name so the same artifact can be compared across releases.
  * @param name - Release asset name, for example `DSH-Tako-0.1.36-win-x64.exe`.
