@@ -55,7 +55,7 @@ The agent calls these tools as the task requires; you do not pick them manually.
 | Tool | Purpose | Main parameters |
 |---|---|---|
 | `tako_search` search | Web search returning a summary and source links that the answer cites | `query`; `count` sources (1–20) |
-| `tako_image` image generation | Generates an image shown in the conversation | `prompt`; `model` defaults to `gpt-image-2`; `size` such as `1024x1024`; `n` count |
+| `tako_image` image generation | Generates an image shown in the conversation | `prompt`; `model` defaults to `gpt-image-2.6-sunburst`; `size` such as `1024x1024`; `n` count |
 | `tako_transcribe` speech recognition | Transcribes audio to text | `audioBase64`; optional `filename`, `mimeType`, `model`, `language` |
 | `tako_speech` speech synthesis | Turns text into playable audio | `text`; optional `model`, `voice`, `format` (default `mp3`) |
 | `tako_usage` quota query | Reads the current API key's quota without a billed request | none |

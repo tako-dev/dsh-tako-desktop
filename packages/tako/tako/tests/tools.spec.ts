@@ -76,7 +76,8 @@ describe('Tako model-facing tools', () => {
     } as TakoToolClient
     const { call } = await mount(client)
 
-    await expect(call('tako_image', { prompt: 'a cat' })).resolves.toMatchObject({ isError: false, value: { model: 'gpt-image-2' } })
+    await expect(call('tako_image', { prompt: 'a cat' })).resolves.toMatchObject({ isError: false, value: { model: 'gpt-image-2.6-sunburst' } })
+    await expect(call('tako_image', { prompt: 'a cat', model: 'gpt-image-2' })).resolves.toMatchObject({ isError: false, value: { model: 'gpt-image-2' } })
     await expect(call('tako_transcribe', { audioBase64: 'AQID' })).resolves.toMatchObject({ isError: false, value: { text: 'transcribed', language: 'en' } })
     await expect(call('tako_speech', { text: 'hello' })).resolves.toMatchObject({ isError: false, value: { data: 'AQID', sizeBytes: 3 } })
     await expect(call('tako_usage', {})).resolves.toMatchObject({
