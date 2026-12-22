@@ -5,7 +5,7 @@
  * credential values.
  */
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util'
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const IDENTITY_SOURCE = join(APP_ROOT, 'scripts', 'tako-desktop-identity.mjs')
 const ARTIFACT_PREFIX = 'DSH-Tako'
+const BUNDLED_IM_RELEASE_NOTICE = 'apps/desktop/optional-plugins/dsh-im/RELEASE-NOTICE.md'
 const STABLE_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u
 const DEVELOPER_ID_PREFIX = 'Developer ID Application: '
 
@@ -300,12 +301,32 @@ export async function generateTakoReleaseDetails(source, fetchImpl = fetch) {
     throw new Error('tako release: GitHub returned no version-specific change summary')
   }
   const repositoryUrl = `https://github.com/${source.repository}`
+  const imNotice = readBundledImReleaseNotice()
   return [
     '## 本次变更与来源 / Changes and sources', '', generated.body.trim(), '',
+    ...(imNotice === '' ? [] : [imNotice, '']),
     `- Tako 源码 / Source: [v${source.version}](${repositoryUrl}/tree/${source.commit}) · [commit ${source.commit.slice(0, 12)}](${repositoryUrl}/commit/${source.commit})`,
     `- 内置 DSH / Bundled runtime: **${source.runtimeVersion}** · [构建时版本 / build manifest](${repositoryUrl}/blob/${source.commit}/package.json) · [上游项目 / upstream](https://github.com/deepseek-ai/deepseek-harness)`,
     '',
   ].join('\n')
+}
+
+/**
+ * User-facing notice for the bundled IM plugin, read from the exact commit being published.
+ * An absent file means this release has no notice; a present file must be non-empty.
+ * Spawn is used directly because the repository's git wrapper rewrites command failures.
+ * @returns {string} Notice text, or an empty string when the release has none.
+ */
+export function readBundledImReleaseNotice() {
+  const repositoryRoot = resolve(APP_ROOT, '..', '..')
+  const shown = spawnSync('git', ['show', `HEAD:${BUNDLED_IM_RELEASE_NOTICE}`], { cwd: repositoryRoot, encoding: 'utf8' })
+  if (shown.status === 0) {
+    if (shown.stdout.trim() === '') throw new Error('tako release: the bundled IM notice is empty')
+    return shown.stdout.trim()
+  }
+  const missing = /fatal: path '[^']*' (?:exists on disk, but not in 'HEAD'|does not exist in 'HEAD')/u
+  if (missing.test(shown.stderr)) return ''
+  throw new Error(`tako release: unable to read the bundled IM notice (${shown.stderr.trim() || 'git show failed'})`)
 }
 
 /** Regular-file sizes in one flat release directory, ignoring the checksum file it will regenerate. */
