@@ -53,7 +53,7 @@ Agent 会根据任务自动调用这些工具，你不需要手动选择。除�
 | 工具 | 作用 | 主要参数 |
 |---|---|---|
 | `tako_search` 搜索 | 联网搜索，返回摘要和来源链接，回答中会引用来源 | `query` 查询词；`count` 来源数量（1–20） |
-| `tako_image` 生图 | 根据描述生成图片，结果显示在对话中 | `prompt` 描述；`model` 默认 `gpt-image-2`；`size` 例如 `1024x1024`；`n` 数量 |
+| `tako_image` 生图 | 根据描述生成图片，结果显示在对话中 | `prompt` 描述；`model` 默认 `gpt-image-2.6-sunburst`；`size` 例如 `1024x1024`；`n` 数量 |
 | `tako_transcribe` 语音识别 | 把音频转写为文字 | `audioBase64` 音频；`filename`、`mimeType`、`model`、`language` 可选 |
 | `tako_speech` 语音合成 | 把文字合成为语音，可在对话中播放 | `text` 文本；`model`、`voice`、`format`（默认 `mp3`）可选 |
 | `tako_usage` 额度查询 | 只读查询当前 API Key 的额度，不产生计费请求 | 无 |

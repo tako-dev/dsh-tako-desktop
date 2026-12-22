@@ -328,7 +328,7 @@ export function applyTakoTools(ctx: Context, client: TakoToolClient, config: Tak
       description: 'Generate an image through Tako and return a preview URL or image payload metadata.',
       parameters: {
         prompt: { type: 'string', required: true, description: 'Detailed image prompt.' },
-        model: { type: 'string', description: 'Tako image model; defaults to gpt-image-2.' },
+        model: { type: 'string', description: 'Tako image model; defaults to gpt-image-2.6-sunburst.' },
         size: { type: 'string', description: 'Image size, for example 1024x1024.' },
         n: { type: 'integer', description: 'Number of images, currently 1 is safest.' },
       },
@@ -378,7 +378,7 @@ export function applyTakoTools(ctx: Context, client: TakoToolClient, config: Tak
       async execute(args, exec) {
         const requestCorrelation = correlation(exec)
         const prompt = requireText(args.prompt, 'prompt')
-        const model = args.model === undefined ? 'gpt-image-2' : requireText(args.model, 'model')
+        const model = args.model === undefined ? 'gpt-image-2.6-sunburst' : requireText(args.model, 'model')
         const n = args.n === undefined ? 1 : Math.max(1, Math.min(4, Math.trunc(args.n)))
         const result = await client.requestJson<TakoImageResponse>('/images/generations', {
           model,
