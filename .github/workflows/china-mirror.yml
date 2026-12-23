@@ -144,3 +144,62 @@ jobs:
       # or any OSS direct link is missing or unreachable.
       - name: Verify the OSS channel and latest.json contract
         run: python3 apps/desktop/scripts/dsh-oss-verify.py --tag "$RELEASE_TAG"
+
+      # Prune expired installers on the mainland mirror host after the new release is
+      # verified, keeping the newest two semantic versions and every version referenced
+      # by mirror metadata. Streaming the script over stdin avoids touching the host's
+      # installed dsh-oss-sync.py hash contract; failure here does not roll back the
+      # already-published release, while still surfacing in the job status.
+      - name: Prune old releases on China mirror
+        env:
+          SSH_KEY: ${{ secrets.DSH_CN_SSH_KEY }}
+          HOST: ${{ secrets.DSH_CN_HOST }}
+          HOST_KEY: ${{ secrets.DSH_CN_HOST_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/dsh_cn_key
+          chmod 600 ~/.ssh/dsh_cn_key
+          printf '%s\n' "$HOST_KEY" >> ~/.ssh/known_hosts
+          sq="'"
+          quoted_tag="'${RELEASE_TAG//$sq/$sq\"$sq\"$sq}'"
+          if [ -f apps/desktop/scripts/dsh-tako-prune.py ]; then
+            if ! ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
+              "python3 - --data-dir /srv/dsh-dl/data --keep 2 --protect-version $quoted_tag --apply" \
+              < apps/desktop/scripts/dsh-tako-prune.py; then
+              echo "::error title=China mirror prune failed::Published release $RELEASE_TAG and latest.json are verified and intact, but pruning old installers in /srv/dsh-dl/data failed."
+              exit 1
+            fi
+          else
+            echo "::warning title=Prune script absent in tag::apps/desktop/scripts/dsh-tako-prune.py is not present in $RELEASE_TAG; falling back to /usr/local/bin/dsh-tako-prune.py on the mirror host."
+            if ! ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
+              'if [ -x /usr/local/bin/dsh-tako-prune.py ]; then /usr/local/bin/dsh-tako-prune.py --data-dir /srv/dsh-dl/data --keep 2 --apply; else echo "skip: /usr/local/bin/dsh-tako-prune.py not installed"; fi'; then
+              echo "::error title=China mirror prune failed::Published release $RELEASE_TAG and latest.json are verified and intact, but fallback host pruning failed."
+              exit 1
+            fi
+          fi
+
+      # Preview pruning of old OSS releases/<tag>/ prefixes in dry-run mode (keeping the
+      # newest two versions and the version referenced by remote latest.json). Switch to
+      # --oss-apply only after verifying dry-run output on a live release.
+      - name: Dry-run OSS old-release prune
+        env:
+          SSH_KEY: ${{ secrets.DSH_CN_SSH_KEY }}
+          HOST: ${{ secrets.DSH_CN_HOST }}
+          HOST_KEY: ${{ secrets.DSH_CN_HOST_KEY }}
+        run: |
+          if [ ! -f apps/desktop/scripts/dsh-tako-prune.py ]; then
+            echo "skip: apps/desktop/scripts/dsh-tako-prune.py is not present in $RELEASE_TAG"
+            exit 0
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/dsh_cn_key
+          chmod 600 ~/.ssh/dsh_cn_key
+          printf '%s\n' "$HOST_KEY" >> ~/.ssh/known_hosts
+          sq="'"
+          quoted_tag="'${RELEASE_TAG//$sq/$sq\"$sq\"$sq}'"
+          if ! ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
+            "python3 - --skip-local --keep 2 --protect-version $quoted_tag --prune-oss" \
+            < apps/desktop/scripts/dsh-tako-prune.py; then
+            echo "::error title=OSS prune dry-run failed::Published release $RELEASE_TAG and latest.json are verified and intact, but OSS old-release prune dry-run failed."
+            exit 1
+          fi
