@@ -1,27 +1,107 @@
 #!/usr/bin/env python3
-"""Unit tests for apps/desktop/scripts/dsh-tako-prune.py (stdlib unittest only)."""
-from __future__ import annotations
-
+"""Unit tests for apps/desktop/scripts/dsh-tako-prune.py (Python 3.6.8+ stdlib unittest)."""
+import ast
 import importlib.util
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Dict, List, Tuple
+from unittest import mock
 
 SCRIPT_PATH = Path(__file__).resolve().parent / "dsh-tako-prune.py"
+TEST_SCRIPT_PATH = Path(__file__).resolve()
+
+# Standard library modules added in Python 3.7+ that do not exist on Python 3.6.8.
+PY37_PLUS_STDLIB_MODULES = frozenset(
+    {
+        "contextvars",
+        "dataclasses",
+        "graphlib",
+        "importlib.metadata",
+        "importlib.resources",
+        "tomllib",
+        "zoneinfo",
+    }
+)
+PEP585_BUILTIN_GENERICS = frozenset(
+    {"list", "dict", "set", "frozenset", "tuple", "type"}
+)
+PY39_PLUS_STR_METHODS = frozenset({"removeprefix", "removesuffix"})
+
+
+def check_python36_compatibility(source: str, filename: str = "<string>") -> List[str]:
+    """Return Python 3.6.8 compatibility violations found in source via AST inspection."""
+    violations = []  # type: List[str]
+    try:
+        if sys.version_info >= (3, 8):
+            tree = ast.parse(source, filename=filename, feature_version=(3, 6))
+        else:
+            tree = ast.parse(source, filename=filename)
+    except SyntaxError as exc:
+        return [f"syntax error under Python 3.6 grammar: {exc}"]
+
+    def inspect_annotation(ann: ast.AST, lineno: int) -> None:
+        for node in ast.walk(ann):
+            if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+                if node.value.id in PEP585_BUILTIN_GENERICS:
+                    violations.append(
+                        f"line {lineno}: PEP 585 built-in generic {node.value.id}[...] requires Python 3.9+"
+                    )
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+                violations.append(
+                    f"line {lineno}: PEP 604 union annotation X | Y requires Python 3.10+"
+                )
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "__future__":
+                for alias in node.names:
+                    if alias.name == "annotations":
+                        violations.append(
+                            f"line {node.lineno}: `from __future__ import annotations` requires Python 3.7+"
+                        )
+            elif module in PY37_PLUS_STDLIB_MODULES or module.split(".", 1)[0] in PY37_PLUS_STDLIB_MODULES:
+                violations.append(
+                    f"line {node.lineno}: import from {module!r} requires Python 3.7+"
+                )
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.name
+                if name in PY37_PLUS_STDLIB_MODULES or name.split(".", 1)[0] in PY37_PLUS_STDLIB_MODULES:
+                    violations.append(
+                        f"line {node.lineno}: import {name!r} requires Python 3.7+"
+                    )
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            all_args = list(node.args.args) + list(node.args.kwonlyargs)
+            if node.args.vararg is not None:
+                all_args.append(node.args.vararg)
+            if node.args.kwarg is not None:
+                all_args.append(node.args.kwarg)
+            for arg in all_args:
+                if arg.annotation is not None:
+                    inspect_annotation(arg.annotation, getattr(arg, "lineno", node.lineno))
+            if node.returns is not None:
+                inspect_annotation(node.returns, node.lineno)
+        elif isinstance(node, ast.AnnAssign):
+            inspect_annotation(node.annotation, node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr in PY39_PLUS_STR_METHODS:
+            violations.append(
+                f"line {node.lineno}: attribute .{node.attr}() requires Python 3.9+"
+            )
+
+    return violations
 
 
 def load_prune_module():
-    spec = importlib.util.spec_from_file_location("dsh_tako_prune", SCRIPT_PATH)
+    spec = importlib.util.spec_from_file_location("dsh_tako_prune", str(SCRIPT_PATH))
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    # Register in sys.modules before exec_module so @dataclass works cleanly across Python versions.
-    import sys
-
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
@@ -39,7 +119,7 @@ def make_release_files(root: Path, version: str, payload: bytes = b"x" * 16) -> 
         f"DSH-Tako-{version}-win-x64.exe.blockmap",
         f"DSH-Tako-{version}-win-x64.zip",
     ]
-    created: List[Path] = []
+    created = []  # type: List[Path]
     for name in names:
         path = root / name
         path.write_bytes(payload)
@@ -103,7 +183,7 @@ class FakeOssClient:
     ):
         self.latest_json = latest_json
         self.objects = list(objects)
-        self.deleted_keys: List[str] = []
+        self.deleted_keys = []  # type: List[str]
 
     def get_object(self, key: str) -> Tuple[int, Dict[str, str], bytes]:
         if key == "latest.json":
@@ -118,6 +198,29 @@ class FakeOssClient:
         if key == "latest.json" or prune.OSS_RELEASE_KEY_RE.match(key) is None:
             raise prune.PruneError(f"refusing to delete non-release OSS key: {key!r}")
         self.deleted_keys.append(key)
+
+
+class Python36CompatibilityTests(unittest.TestCase):
+    def test_prune_and_test_scripts_pass_python36_guard(self):
+        for path in (SCRIPT_PATH, TEST_SCRIPT_PATH):
+            source = path.read_text(encoding="utf-8")
+            violations = check_python36_compatibility(source, filename=str(path))
+            self.assertEqual(violations, [], f"{path.name} failed Python 3.6 compatibility check: {violations}")
+
+    def test_python36_guard_rejects_post_36_syntax_and_imports(self):
+        invalid_snippets = [
+            ("future annotations", "from __future__ import annotations\n"),
+            ("dataclasses import", "import dataclasses\n"),
+            ("dataclasses from-import", "from dataclasses import dataclass\n"),
+            ("walrus operator", "if (n := len([])) > 0:\n    pass\n"),
+            ("positional-only parameter", "def f(x, /):\n    return x\n"),
+            ("PEP 585 generic", "def f(items: list[str]) -> tuple[str, ...]:\n    return tuple(items)\n"),
+            ("PEP 604 union", "def f(x: str | None) -> int:\n    return 0\n"),
+            ("str.removeprefix", "x = 'v1'.removeprefix('v')\n"),
+        ]
+        for label, snippet in invalid_snippets:
+            violations = check_python36_compatibility(snippet, filename=f"<{label}>")
+            self.assertTrue(violations, f"expected Python 3.6 guard to reject {label}")
 
 
 class SemVerOrderingTests(unittest.TestCase):
@@ -296,6 +399,44 @@ class LocalPruneTests(unittest.TestCase):
             self.assertTrue(spoof_link.is_symlink())
             self.assertTrue(live_target.exists())
             self.assertFalse((root / "DSH-Tako-0.1.60-mac-arm64.dmg").exists())
+
+    def test_concurrent_file_disappearance_between_plan_and_execute_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for ver in ("0.1.61", "0.1.62", "0.1.63"):
+                make_release_files(root, ver, payload=b"r" * 30)
+            write_standard_metadata(root, "0.1.63")
+
+            plan = prune.plan_local_prune(str(root), keep=2)
+            self.assertEqual(len(plan.delete_candidates), 6)
+
+            # Simulate concurrent removal before os.lstat (e.g. hourly host timer)
+            vanished_before_lstat = root / "DSH-Tako-0.1.61-mac-arm64.dmg"
+            vanished_before_lstat.unlink()
+
+            # Simulate concurrent removal between os.lstat and os.unlink on a second file
+            vanished_at_unlink = root / "DSH-Tako-0.1.61-win-x64.exe"
+            real_unlink = os.unlink
+
+            def racing_unlink(path: str) -> None:
+                if path == str(vanished_at_unlink):
+                    real_unlink(path)
+                    raise FileNotFoundError(2, "No such file or directory", path)
+                real_unlink(path)
+
+            with mock.patch.object(prune.os, "unlink", side_effect=racing_unlink):
+                deleted, freed = prune.execute_local_prune(plan, apply=True)
+
+            # Only the 4 files actually removed by this run count toward deleted and freed bytes.
+            deleted_names = {item.name for item in deleted}
+            self.assertEqual(len(deleted), 4)
+            self.assertEqual(freed, 4 * 30)
+            self.assertNotIn(vanished_before_lstat.name, deleted_names)
+            self.assertNotIn(vanished_at_unlink.name, deleted_names)
+            for candidate in plan.delete_candidates:
+                self.assertFalse(Path(candidate.path).exists())
+            self.assertTrue((root / "DSH-Tako-0.1.62-mac-arm64.dmg").exists())
+            self.assertTrue((root / "DSH-Tako-0.1.63-mac-arm64.dmg").exists())
 
     def test_fails_closed_on_corrupt_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:

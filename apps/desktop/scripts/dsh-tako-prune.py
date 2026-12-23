@@ -5,6 +5,8 @@ Retains the newest `--keep` semantic versions (default 2) plus every version
 referenced by live mirror metadata (`latest*.yml`, `stable*.yml`, `latest.json`,
 `SHA256SUMS.txt`, `dmg.url`) or passed via `--protect-version`.
 
+Compatible with Python 3.6.8+ standard library (the mirror host runs Python 3.6).
+
 Safety invariants:
 - Dry-run by default: local files are deleted only with `--apply`; OSS objects
   are deleted only with `--prune-oss --oss-apply`.
@@ -20,11 +22,9 @@ Usage:
   dsh-tako-prune.py --skip-local --keep 2 --prune-oss               # OSS dry-run
   dsh-tako-prune.py --skip-local --keep 2 --prune-oss --oss-apply   # OSS apply
 """
-from __future__ import annotations
-
 import argparse
 import base64
-import dataclasses
+import collections
 import email.utils
 import hashlib
 import hmac
@@ -87,46 +87,54 @@ class PruneError(RuntimeError):
     """Raised when pruning cannot safely proceed."""
 
 
-@dataclasses.dataclass(frozen=True)
-class LocalArtifact:
-    name: str
-    path: str
-    version: str
-    size: int
+LocalArtifact = collections.namedtuple(
+    "LocalArtifact",
+    ("name", "path", "version", "size"),
+)
+
+_LocalPrunePlanBase = collections.namedtuple(
+    "_LocalPrunePlanBase",
+    (
+        "data_dir",
+        "keep",
+        "versions_present",
+        "keep_versions",
+        "protected_versions",
+        "protected_files",
+        "delete_candidates",
+    ),
+)
 
 
-@dataclasses.dataclass(frozen=True)
-class LocalPrunePlan:
-    data_dir: str
-    keep: int
-    versions_present: Tuple[str, ...]
-    keep_versions: Tuple[str, ...]
-    protected_versions: Tuple[str, ...]
-    protected_files: Tuple[str, ...]
-    delete_candidates: Tuple[LocalArtifact, ...]
+class LocalPrunePlan(_LocalPrunePlanBase):
+    __slots__ = ()
 
     @property
     def bytes_to_free(self) -> int:
         return sum(item.size for item in self.delete_candidates)
 
 
-@dataclasses.dataclass(frozen=True)
-class OssObject:
-    key: str
-    size: int
-    tag: str
-    version: str
+OssObject = collections.namedtuple(
+    "OssObject",
+    ("key", "size", "tag", "version"),
+)
+
+_OssPrunePlanBase = collections.namedtuple(
+    "_OssPrunePlanBase",
+    (
+        "bucket",
+        "region",
+        "keep",
+        "versions_present",
+        "keep_versions",
+        "protected_versions",
+        "delete_candidates",
+    ),
+)
 
 
-@dataclasses.dataclass(frozen=True)
-class OssPrunePlan:
-    bucket: str
-    region: str
-    keep: int
-    versions_present: Tuple[str, ...]
-    keep_versions: Tuple[str, ...]
-    protected_versions: Tuple[str, ...]
-    delete_candidates: Tuple[OssObject, ...]
+class OssPrunePlan(_OssPrunePlanBase):
+    __slots__ = ()
 
     @property
     def bytes_to_free(self) -> int:
@@ -134,12 +142,12 @@ class OssPrunePlan:
 
     @property
     def prune_prefixes(self) -> Tuple[str, ...]:
-        seen: Dict[str, Tuple[int, ...]] = {}
-        ordered: List[str] = []
+        seen = set()  # type: Set[str]
+        ordered = []  # type: List[str]
         for item in self.delete_candidates:
             prefix = f"releases/{item.tag}/"
             if prefix not in seen:
-                seen[prefix] = ()
+                seen.add(prefix)
                 ordered.append(prefix)
         return tuple(ordered)
 
@@ -170,7 +178,7 @@ def semver_sort_key(version: str) -> Tuple[int, int, int, int, Tuple[Tuple[int, 
     pre = match.group("pre")
     if not pre:
         return (major, minor, patch, 1, ())
-    pre_parts: List[Tuple[int, int, str]] = []
+    pre_parts = []  # type: List[Tuple[int, int, str]]
     for part in pre.split("."):
         if part.isdigit():
             pre_parts.append((0, int(part), ""))
@@ -215,8 +223,8 @@ def _parse_yaml_metadata(path: str, name: str) -> Tuple[Set[str], Set[str]]:
     except OSError as exc:
         raise PruneError(f"cannot read metadata file {name}: {exc}") from exc
 
-    versions: Set[str] = set()
-    files: Set[str] = set()
+    versions = set()  # type: Set[str]
+    files = set()  # type: Set[str]
     for raw_line in lines:
         line = raw_line.rstrip("\r\n")
         ver_match = YAML_VERSION_RE.match(line)
@@ -248,8 +256,8 @@ def _parse_latest_json(data: bytes, source_label: str) -> Tuple[Set[str], Set[st
     if not isinstance(manifest, dict):
         raise PruneError(f"{source_label} root must be a JSON object")
 
-    versions: Set[str] = set()
-    files: Set[str] = set()
+    versions = set()  # type: Set[str]
+    files = set()  # type: Set[str]
 
     for field in ("version", "tag"):
         val = manifest.get(field)
@@ -302,8 +310,8 @@ def _parse_sha256sums(path: str) -> Tuple[Set[str], Set[str]]:
     except OSError as exc:
         raise PruneError(f"cannot read SHA256SUMS.txt: {exc}") from exc
 
-    versions: Set[str] = set()
-    files: Set[str] = set()
+    versions = set()  # type: Set[str]
+    files = set()  # type: Set[str]
     for raw_line in lines:
         parts = raw_line.strip().split(None, 1)
         if len(parts) != 2:
@@ -325,8 +333,8 @@ def _parse_dmg_url(path: str) -> Tuple[Set[str], Set[str]]:
     except OSError as exc:
         raise PruneError(f"cannot read dmg.url: {exc}") from exc
 
-    versions: Set[str] = set()
-    files: Set[str] = set()
+    versions = set()  # type: Set[str]
+    files = set()  # type: Set[str]
     for match in INSTALLER_SUBSTRING_RE.finditer(text):
         files.add(match.group(0))
         normalized = normalize_version(match.group("version"))
@@ -336,7 +344,7 @@ def _parse_dmg_url(path: str) -> Tuple[Set[str], Set[str]]:
 
 
 def _normalize_explicit_protections(protect_versions: Sequence[str]) -> Set[str]:
-    result: Set[str] = set()
+    result = set()  # type: Set[str]
     for raw in protect_versions:
         normalized = normalize_version(raw)
         if normalized is None:
@@ -347,8 +355,8 @@ def _normalize_explicit_protections(protect_versions: Sequence[str]) -> Set[str]
 
 def collect_local_metadata_protections(data_dir: str) -> Tuple[Set[str], Set[str]]:
     """Inspect regular metadata files in data_dir and return protected versions and filenames."""
-    protected_versions: Set[str] = set()
-    protected_files: Set[str] = set()
+    protected_versions = set()  # type: Set[str]
+    protected_files = set()  # type: Set[str]
 
     with os.scandir(data_dir) as it:
         entries = sorted(it, key=lambda e: e.name)
@@ -393,17 +401,21 @@ def plan_local_prune(
     explicit_versions = _normalize_explicit_protections(protect_versions)
     protected_versions = meta_versions | explicit_versions
 
-    artifacts: List[LocalArtifact] = []
+    artifacts = []  # type: List[LocalArtifact]
     with os.scandir(data_dir) as it:
         entries = sorted(it, key=lambda e: e.name)
 
     for entry in entries:
-        if not entry.is_file(follow_symlinks=False):
+        try:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            version = parse_installer_version(entry.name)
+            if version is None:
+                continue
+            size = entry.stat(follow_symlinks=False).st_size
+        except FileNotFoundError:
+            # Another pruner (e.g. host systemd timer) removed this entry concurrently.
             continue
-        version = parse_installer_version(entry.name)
-        if version is None:
-            continue
-        size = entry.stat(follow_symlinks=False).st_size
         artifacts.append(LocalArtifact(name=entry.name, path=entry.path, version=version, size=size))
 
     versions_present = tuple(
@@ -436,17 +448,24 @@ def plan_local_prune(
 
 def execute_local_prune(plan: LocalPrunePlan, apply: bool = False) -> Tuple[List[LocalArtifact], int]:
     """Apply or preview a LocalPrunePlan, verifying regular-file status before each unlink."""
-    deleted: List[LocalArtifact] = []
+    deleted = []  # type: List[LocalArtifact]
     if not apply:
         return deleted, 0
 
     for item in plan.delete_candidates:
         if is_metadata_filename(item.name) or parse_installer_version(item.name) is None:
             raise PruneError(f"refusing to delete non-installer file: {item.name}")
-        st = os.lstat(item.path)
+        try:
+            st = os.lstat(item.path)
+        except FileNotFoundError:
+            # Already removed concurrently (e.g. by the host's hourly prune timer).
+            continue
         if not stat.S_ISREG(st.st_mode):
             raise PruneError(f"refusing to delete non-regular path: {item.path}")
-        os.unlink(item.path)
+        try:
+            os.unlink(item.path)
+        except FileNotFoundError:
+            continue
         deleted.append(item)
 
     return deleted, sum(item.size for item in deleted)
@@ -460,7 +479,7 @@ def load_env(path: str) -> Dict[str, str]:
     except OSError as exc:
         raise PruneError(f"cannot read OSS env file {path}: {exc}") from exc
 
-    env: Dict[str, str] = {}
+    env = {}  # type: Dict[str, str]
     for line in lines:
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
@@ -488,9 +507,9 @@ def parse_list_bucket_xml(xml_bytes: bytes) -> Tuple[List[Tuple[str, int]], bool
     except ET.ParseError as exc:
         raise PruneError(f"malformed OSS ListObjects XML response: {exc}") from exc
 
-    entries: List[Tuple[str, int]] = []
+    entries = []  # type: List[Tuple[str, int]]
     is_truncated = False
-    next_marker: Optional[str] = None
+    next_marker = None  # type: Optional[str]
 
     for child in root:
         name = _xml_local_name(child.tag)
@@ -501,7 +520,7 @@ def parse_list_bucket_xml(xml_bytes: bytes) -> Tuple[List[Tuple[str, int]], bool
             if text:
                 next_marker = text
         elif name == "Contents":
-            obj_key: Optional[str] = None
+            obj_key = None  # type: Optional[str]
             obj_size = 0
             for field in child:
                 field_name = _xml_local_name(field.tag)
@@ -559,10 +578,10 @@ class OssClient:
         return self._request("GET", encoded_path, resource)
 
     def list_objects(self, prefix: str = "releases/") -> List[Tuple[str, int]]:
-        collected: List[Tuple[str, int]] = []
-        marker: Optional[str] = None
+        collected = []  # type: List[Tuple[str, int]]
+        marker = None  # type: Optional[str]
         while True:
-            params: List[Tuple[str, str]] = [("prefix", prefix), ("max-keys", "1000")]
+            params = [("prefix", prefix), ("max-keys", "1000")]  # type: List[Tuple[str, str]]
             if marker is not None:
                 params.append(("marker", marker))
             query = urllib.parse.urlencode(params)
@@ -621,7 +640,7 @@ def plan_oss_prune(
     protected_versions = remote_versions | explicit_versions
 
     raw_objects = client.list_objects(prefix="releases/")
-    release_objects: List[OssObject] = []
+    release_objects = []  # type: List[OssObject]
     for key, size in raw_objects:
         parsed = parse_oss_release_key(key)
         if parsed is None:
@@ -659,7 +678,7 @@ def execute_oss_prune(
     apply: bool = False,
 ) -> Tuple[List[OssObject], int]:
     """Apply or preview an OssPrunePlan."""
-    deleted: List[OssObject] = []
+    deleted = []  # type: List[OssObject]
     if not apply:
         return deleted, 0
 
@@ -712,6 +731,16 @@ def _print_oss_report(plan: OssPrunePlan, apply: bool, deleted: Sequence[OssObje
         f"[oss] summary: {len(items)} object(s) across {len(plan.prune_prefixes)} prefix(es) "
         f"{verb}, {format_bytes(total_bytes)} {action}"
     )
+
+
+def _dedupe_ordered(values: Iterable[str]) -> List[str]:
+    seen = set()  # type: Set[str]
+    out = []  # type: List[str]
+    for item in values:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -794,7 +823,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.skip_local and not args.prune_oss:
         parser.error("nothing to do: --skip-local set without --prune-oss")
 
-    local_protected: Iterable[str] = ()
+    local_protected = ()  # type: Iterable[str]
     if not args.skip_local:
         local_plan = plan_local_prune(
             data_dir=args.data_dir,
@@ -816,7 +845,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         suffix = "" if args.oss_external else "-internal"
         host = f"https://{args.oss_bucket}.{args.oss_region}{suffix}.aliyuncs.com"
         client = OssClient(ak, sk, args.oss_bucket, host)
-        combined_protections = list(dict.fromkeys([*args.protect_version, *local_protected]))
+        combined_protections = _dedupe_ordered(list(args.protect_version) + list(local_protected))
         oss_plan = plan_oss_prune(
             client=client,
             bucket=args.oss_bucket,
