@@ -54,7 +54,7 @@ Releases accept only stable `MAJOR.MINOR.PATCH` versions: the update channel is 
    - `macos` (`macos-15`, arm64) imports the certificate, signs, and notarizes when all six Apple secrets exist, and fails listing the missing ones otherwise.
    - `windows` (`windows-latest`) builds the unsigned NSIS installer with the GitHub update feed and requires [installed-payload verification](#windows-installer-verification) before collecting release files.
    - `publish`, after both platforms succeed, writes `SHA256SUMS.txt` and the release notes (template [.github/tako-release-notes.md](../../.github/tako-release-notes.md)) and creates the release with `gh release create <tag> --verify-tag`; when the release already exists it replaces the assets with `gh release upload --clobber` and leaves the notes alone. Only this job has `contents: write`.
-   - `china-mirror` has the mainland host pull the assets into `dsh-dl.shiroha.tech`, mirror them to OSS `dsh-tako-dl`, and rewrite the `latest.json` dual-source manifest, then verifies every OSS link; see [China download channel](china-download.md).
+   - `china-mirror` downloads the published Release assets, verifies them against `SHA256SUMS.txt`, uploads the macOS DMG and Windows EXE to Cloudflare R2 (served through DogeCloud mirror-storage on `dl.lven.asia`), verifies `HEAD 200`, `Range 206`, and SHA-256 on `dl.lven.asia` before updating `apps/dsh-tako/latest.json` on R2 and DogeCloud OSS and refreshing the DogeCloud CDN, then prunes older versions; see [China download channel](china-download.md).
 4. Check the release assets: `DSH-Tako-<version>-mac-arm64.dmg`, `.zip`, `.zip.blockmap`, `stable-mac.yml`, `latest-mac.yml`, `DSH-Tako-<version>-win-x64.exe`, its manual-download `.zip`, `.exe.blockmap`, `stable.yml`, `latest.yml`, and `SHA256SUMS.txt`. The Windows ZIP must contain exactly the EXE; updater metadata continues to name the EXE.
 
 Release notes include GitHub's version-specific merged-PR summary and changelog comparison, the exact built commit, and the bundled DSH version with its build manifest and upstream project. Missing change details stop publication; reruns do not rewrite existing release descriptions. Stable installations update directly to the latest compatible stable release, without intermediate versions; compatibility checks, package verification, explicit download/install approvals and downgrade rejection still apply.
@@ -62,7 +62,7 @@ Release notes include GitHub's version-specific merged-PR summary and changelog 
 Running Release manually from the Actions page (`workflow_dispatch`) takes an existing tag and these options:
 
 - `dry_run` builds and keeps the Actions artifacts (`release-mac-arm64`, `release-win-x64`), shows the checksums and notes in the run summary, and creates or changes no release.
-- `force_older` lets `latest.json` move back to the tag being rerun. Leave it off when rerunning an older release: the China mirror step then fails instead of rolling the China download channel back.
+- `force_older` lets `dl.lven.asia/apps/dsh-tako/latest.json` move back to the tag being rerun. Leave it off when rerunning an older release: the China CDN sync step then fails instead of rolling the China download channel back.
 - `allow_unsigned_mac` publishes `DSH-Tako-<version>-mac-arm64-unsigned.dmg` when Apple secrets are missing. That build has no zip or `stable-mac.yml`/`latest-mac.yml` and no automatic updates; Mac users of a signed version who check for updates manually see a failure because the metadata file is missing.
 
 Rerunning a failed workflow is idempotent: assets with the same names replace the existing ones.
@@ -81,6 +81,8 @@ Configure them under the repository's Settings → Secrets and variables → Act
 | `KEYCHAIN_PASSWORD` | Any random string | Creates a throwaway keychain that reads the `Developer ID Application: Name (TEAMID)` identity from the certificate and is deleted immediately |
 
 The workflow writes these values to `apps/desktop/.env.macos` (mode 600, deleted when the job ends), which the official signing path reads: `DSH_DESKTOP_APP_ID=tech.shiroha.dsh-tako`, `DSH_DESKTOP_MACOS_SIGNING_IDENTITY` (the identity without the `Developer ID Application: ` prefix), `DSH_DESKTOP_MACOS_TEAM_ID`, `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. Notarization uses notarytool with an Apple ID, an app-specific password, and the Team ID. Windows needs no secrets. Publishing uses the workflow's own `GITHUB_TOKEN`.
+
+The `china-mirror` job in [release.yml](../../.github/workflows/release.yml) and [china-mirror.yml](../../.github/workflows/china-mirror.yml) additionally requires the shared `dl.lven.asia` CDN secrets (`R2_BUCKET`, `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `DOGE_ACCESS_KEY`, `DOGE_SECRET_KEY`, and `DOGE_OSS_BUCKET`); see [China download channel](china-download.md).
 
 ## Automatic updates
 

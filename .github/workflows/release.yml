@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
       force_older:
-        description: '允许 latest.json 回退到本次重建的旧 tag；仅在有意回滚国内下载通道时勾选 / Allow latest.json to move back to this older tag'
+        description: '允许 dl.lven.asia/apps/dsh-tako/latest.json 回退到本次重建的旧 tag；仅在有意回滚国内下载通道时勾选 / Allow latest.json to move back to this older tag'
         type: boolean
         default: false
       allow_unsigned_mac:
@@ -410,15 +410,16 @@ jobs:
             cat "$RUNNER_TEMP/release-notes.md"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Mirrors the published assets to the mainland download host (dsh-dl.shiroha.tech)
-  # so `?source=fast` links stay fast for China users. Dry runs and releases that
-  # never published are skipped.
+  # Publishes the verified macOS arm64 DMG and Windows x64 EXE directly to the
+  # shared dl.lven.asia origins (Cloudflare R2 + DogeCloud OSS/CDN) under
+  # apps/dsh-tako/<platform>/<version>/<filename>, updates apps/dsh-tako/latest.json,
+  # and verifies HEAD 200, Range 206, and SHA-256 on dl.lven.asia. Dry runs are skipped.
   china-mirror:
-    name: Mirror to China download host
+    name: Publish to China CDN (dl.lven.asia)
     needs: [publish]
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
+    runs-on: ${{ vars.CDN_SYNC_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -426,166 +427,44 @@ jobs:
           ref: ${{ env.RELEASE_SOURCE_REF }}
           sparse-checkout: apps/desktop/scripts
 
-      - name: Download published release assets
+      - name: Download and verify published release assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/mirror"
           mkdir -p "$RUNNER_TEMP/mirror"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/mirror" --clobber
           cd "$RUNNER_TEMP/mirror"
           sha256sum -c SHA256SUMS.txt
           ls -l
 
-      # The mainland host pulls the assets itself through its mesh squid proxy —
-      # that leg is much faster than uploading from the runner across the GFW.
-      # Four files are fetched at a time: the proxy's bandwidth is fixed, so more
-      # streams only add contention, while a single stalled transfer no longer
-      # serializes the ones behind it. Files land in data.tmp, are verified against
-      # the just-published SHA256SUMS, then moved into place so the mirror never
-      # serves a partial file.
-      - name: Pull assets on the China mirror
+      - name: Publish and verify installers on dl.lven.asia
         env:
-          SSH_KEY: ${{ secrets.DSH_CN_SSH_KEY }}
-          HOST: ${{ secrets.DSH_CN_HOST }}
-          HOST_KEY: ${{ secrets.DSH_CN_HOST_KEY }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/dsh_cn_key
-          chmod 600 ~/.ssh/dsh_cn_key
-          printf '%s\n' "$HOST_KEY" >> ~/.ssh/known_hosts
-          # The asset list travels on stdin, one name per line: interpolating it into the
-          # remote command line puts every file name on one `for` word list, which breaks on
-          # names with spaces. tr/xargs -0 hand the same list to the workers NUL-separated, so
-          # a space stays part of the name. A worker that exhausts its five attempts exits
-          # non-zero, which fails the step before anything is moved out of data.tmp.
-          ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
-            "set -e
-            export https_proxy=http://172.17.66.4:3128
-            mkdir -p /srv/dsh-dl/data.tmp && rm -rf /srv/dsh-dl/data.tmp/*
-            cd /srv/dsh-dl/data.tmp
-            tr '\n' '\0' | xargs -0 -n 1 -P 4 sh -c '
-              f=\"\$1\"
-              [ -n \"\$f\" ] || exit 0
-              enc=\$(printf %s \"\$f\" | od -An -tx1 | tr -d \" \\n\" | sed \"s/../%&/g\")
-              for try in 1 2 3 4 5; do
-                if curl -sfL -C - --max-time 900 \
-                  -o \"\$f\" \"https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/\$enc\"; then
-                  echo \"fetched \$f\"
-                  exit 0
-                fi
-                if [ \"\$try\" = 5 ]; then
-                  echo \"giving up on \$f after \$try attempts\" >&2
-                  exit 1
-                fi
-                echo \"retrying \$f (attempt \$try failed)\" >&2
-                sleep 10
-              done
-            ' _
-            sha256sum -c SHA256SUMS.txt
-            for f in *; do mv -f \"\$f\" /srv/dsh-dl/data/\"\$f\"; done
-            cd /srv/dsh-dl && rmdir data.tmp" \
-            < <(cd "$RUNNER_TEMP/mirror" && ls)
-
-      # Reruns of older releases keep calling /usr/local/bin/dsh-oss-sync.py, so
-      # the host copy is what protects the channel there; fail before uploading
-      # when it is not this tag's script. A tag that carries a newer sync script
-      # needs that script installed on the host before it is tagged.
-      - name: Check the installed OSS sync script
-        env:
-          SSH_KEY: ${{ secrets.DSH_CN_SSH_KEY }}
-          HOST: ${{ secrets.DSH_CN_HOST }}
-          HOST_KEY: ${{ secrets.DSH_CN_HOST_KEY }}
-        run: |
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/dsh_cn_key
-          chmod 600 ~/.ssh/dsh_cn_key
-          printf '%s\n' "$HOST_KEY" >> ~/.ssh/known_hosts
-          expected=$(sha256sum apps/desktop/scripts/dsh-oss-sync.py | cut -d' ' -f1)
-          installed=$(ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
-            'sha256sum /usr/local/bin/dsh-oss-sync.py' | cut -d' ' -f1)
-          if [ "$installed" != "$expected" ]; then
-            echo "::error title=Stale OSS sync script::/usr/local/bin/dsh-oss-sync.py ($installed) is not this tag's apps/desktop/scripts/dsh-oss-sync.py ($expected). Install the script from the tag being released. For a rerun of an older tag, do not install that tag's script: skip the channel update or roll it back with the manual --force-older command."
-            exit 1
-          fi
-
-      # Mirrors the just-synced assets to oss://dsh-tako-dl/releases/<tag>/ on the
-      # mainland host (credentials stay on that host in /etc/dsh-dl-oss.env), then
-      # rewrites the dual-source latest.json contract. Script source of truth:
-      # apps/desktop/scripts/dsh-oss-sync.py, installed at /usr/local/bin/dsh-oss-sync.py.
-      - name: Mirror assets to OSS and publish latest.json
-        env:
-          SSH_KEY: ${{ secrets.DSH_CN_SSH_KEY }}
-          HOST: ${{ secrets.DSH_CN_HOST }}
-          HOST_KEY: ${{ secrets.DSH_CN_HOST_KEY }}
           FORCE_OLDER: ${{ inputs.force_older == true && '--force-older' || '' }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          DOGE_ACCESS_KEY: ${{ secrets.DOGE_ACCESS_KEY }}
+          DOGE_SECRET_KEY: ${{ secrets.DOGE_SECRET_KEY }}
+          DOGE_OSS_BUCKET: ${{ secrets.DOGE_OSS_BUCKET }}
         run: |
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/dsh_cn_key
-          chmod 600 ~/.ssh/dsh_cn_key
-          printf '%s\n' "$HOST_KEY" >> ~/.ssh/known_hosts
-          ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
-            '/usr/local/bin/dsh-oss-sync.py --tag '"$RELEASE_TAG"' '"$FORCE_OLDER"''
+          set -euo pipefail
+          python3 apps/desktop/scripts/dsh-cdn-sync.py \
+            --tag "$RELEASE_TAG" \
+            --assets-dir "$RUNNER_TEMP/mirror" \
+            --github-repo "$GH_REPO" \
+            --require r2 \
+            --require doge \
+            --verify \
+            $FORCE_OLDER
 
-      # The China channel is only as good as its URLs; fail the job if the manifest
-      # or any OSS direct link is missing or unreachable.
-      - name: Verify the OSS channel and latest.json contract
-        run: python3 apps/desktop/scripts/dsh-oss-verify.py --tag "$RELEASE_TAG"
-
-      # Prune expired installers on the mainland mirror host after the new release is
-      # verified, keeping the newest two semantic versions and every version referenced
-      # by mirror metadata. Streaming the script over stdin avoids touching the host's
-      # installed dsh-oss-sync.py hash contract; failure here does not roll back the
-      # already-published release, while still surfacing in the job status.
-      - name: Prune old releases on China mirror
-        env:
-          SSH_KEY: ${{ secrets.DSH_CN_SSH_KEY }}
-          HOST: ${{ secrets.DSH_CN_HOST }}
-          HOST_KEY: ${{ secrets.DSH_CN_HOST_KEY }}
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/dsh_cn_key
-          chmod 600 ~/.ssh/dsh_cn_key
-          printf '%s\n' "$HOST_KEY" >> ~/.ssh/known_hosts
-          sq="'"
-          quoted_tag="'${RELEASE_TAG//$sq/$sq\"$sq\"$sq}'"
-          if [ -f apps/desktop/scripts/dsh-tako-prune.py ]; then
-            if ! ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
-              "python3 - --data-dir /srv/dsh-dl/data --keep 2 --protect-version $quoted_tag --apply" \
-              < apps/desktop/scripts/dsh-tako-prune.py; then
-              echo "::error title=China mirror prune failed::Published release $RELEASE_TAG and latest.json are verified and intact, but pruning old installers in /srv/dsh-dl/data failed."
-              exit 1
-            fi
-          else
-            echo "::warning title=Prune script absent in tag::apps/desktop/scripts/dsh-tako-prune.py is not present in $RELEASE_TAG; falling back to /usr/local/bin/dsh-tako-prune.py on the mirror host."
-            if ! ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
-              'if [ -x /usr/local/bin/dsh-tako-prune.py ]; then /usr/local/bin/dsh-tako-prune.py --data-dir /srv/dsh-dl/data --keep 2 --apply; else echo "skip: /usr/local/bin/dsh-tako-prune.py not installed"; fi'; then
-              echo "::error title=China mirror prune failed::Published release $RELEASE_TAG and latest.json are verified and intact, but fallback host pruning failed."
-              exit 1
-            fi
-          fi
-
-      # Preview pruning of old OSS releases/<tag>/ prefixes in dry-run mode (keeping the
-      # newest two versions and the version referenced by remote latest.json). Switch to
-      # --oss-apply only after verifying dry-run output on a live release.
-      - name: Dry-run OSS old-release prune
-        env:
-          SSH_KEY: ${{ secrets.DSH_CN_SSH_KEY }}
-          HOST: ${{ secrets.DSH_CN_HOST }}
-          HOST_KEY: ${{ secrets.DSH_CN_HOST_KEY }}
-        run: |
-          if [ ! -f apps/desktop/scripts/dsh-tako-prune.py ]; then
-            echo "skip: apps/desktop/scripts/dsh-tako-prune.py is not present in $RELEASE_TAG"
-            exit 0
-          fi
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/dsh_cn_key
-          chmod 600 ~/.ssh/dsh_cn_key
-          printf '%s\n' "$HOST_KEY" >> ~/.ssh/known_hosts
-          sq="'"
-          quoted_tag="'${RELEASE_TAG//$sq/$sq\"$sq\"$sq}'"
-          if ! ssh -i ~/.ssh/dsh_cn_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "$HOST" \
-            "python3 - --skip-local --keep 2 --protect-version $quoted_tag --prune-oss" \
-            < apps/desktop/scripts/dsh-tako-prune.py; then
-            echo "::error title=OSS prune dry-run failed::Published release $RELEASE_TAG and latest.json are verified and intact, but OSS old-release prune dry-run failed."
-            exit 1
-          fi
+      - name: Clean temporary release assets
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mirror"
