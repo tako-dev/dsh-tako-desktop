@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/tako/china-download.md
 /china-download-channel:
-  en: 434981535c25a425
-  zh: 85688c4034d1b8a4
+  en: 357fc3265f7c4d2d
+  zh: 9c2031db0204a628
 /china-download-channel/latest-json-contract:
-  en: e5a651e9b7c9bf51
-  zh: c8be46a8eff8d6ea
+  en: b1100b04d6b56f46
+  zh: 0e757a1789e7109b
 /china-download-channel/layout-on-dl-lven-asia:
-  en: a50fdd60a9586d40
-  zh: 9a08846785e7a63c
+  en: 87b4288e6339cdda
+  zh: 537e8c2f90472c7b
 /china-download-channel/operation:
-  en: 5d041a7bf7066599
-  zh: 3f9b45d562242f1a
+  en: 366ba79f7812bd0d
+  zh: 8c4c371845e4dcbe

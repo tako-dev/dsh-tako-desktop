@@ -418,7 +418,7 @@ jobs:
     name: Publish to China CDN (dl.lven.asia)
     needs: [publish]
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CDN_SYNC_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1
@@ -433,6 +433,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          rm -rf "$RUNNER_TEMP/mirror"
           mkdir -p "$RUNNER_TEMP/mirror"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/mirror" --clobber
           cd "$RUNNER_TEMP/mirror"
@@ -463,3 +464,7 @@ jobs:
             --require doge \
             --verify \
             $FORCE_OLDER
+
+      - name: Clean temporary release assets
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mirror"

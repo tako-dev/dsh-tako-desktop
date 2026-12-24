@@ -2,8 +2,9 @@ name: China mirror
 
 # Re-runs the Release workflow's China CDN sync for an already-published GitHub Release,
 # without rebuilding anything: download and verify the published assets against SHA256SUMS.txt,
-# upload the macOS arm64 DMG and Windows x64 EXE plus apps/dsh-tako/latest.json to dl.lven.asia
-# (Cloudflare R2 + DogeCloud OSS/CDN), and verify HEAD 200, Range 206, and SHA-256 on dl.lven.asia.
+# upload the macOS arm64 DMG and Windows x64 EXE to Cloudflare R2 (served via DogeCloud
+# mirror-storage on dl.lven.asia), verify HEAD 200, Range 206, and SHA-256 on dl.lven.asia,
+# then flip apps/dsh-tako/latest.json on R2 and DogeCloud OSS and refresh the DogeCloud CDN.
 # Checks out the workflow ref (main) so repairs of older tags always use the current sync script.
 on:
   workflow_dispatch:
@@ -31,7 +32,7 @@ env:
 jobs:
   mirror:
     name: Publish to China CDN (dl.lven.asia)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CDN_SYNC_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1
@@ -45,6 +46,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          rm -rf "$RUNNER_TEMP/mirror"
           mkdir -p "$RUNNER_TEMP/mirror"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/mirror" --clobber
           cd "$RUNNER_TEMP/mirror"
@@ -75,3 +77,7 @@ jobs:
             --require doge \
             --verify \
             $FORCE_OLDER
+
+      - name: Clean temporary release assets
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mirror"

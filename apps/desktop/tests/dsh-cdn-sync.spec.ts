@@ -17,6 +17,7 @@ interface WorkflowStep {
 }
 
 interface WorkflowJob {
+  'runs-on'?: string
   steps: WorkflowStep[]
 }
 
@@ -67,13 +68,20 @@ describe('China CDN release sync (dl.lven.asia)', () => {
 
     const release = load(releaseRaw) as WorkflowFile
     const mirror = load(mirrorRaw) as WorkflowFile
-    const releaseSteps = release.jobs['china-mirror']!.steps
-    const mirrorSteps = mirror.jobs.mirror!.steps
+    const releaseJob = release.jobs['china-mirror']!
+    const mirrorJob = mirror.jobs.mirror!
+    const expectedRunner = "${{ vars.CDN_SYNC_RUNNER || 'ubuntu-latest' }}"
+    expect(releaseJob['runs-on']).toBe(expectedRunner)
+    expect(mirrorJob['runs-on']).toBe(expectedRunner)
+
+    const releaseSteps = releaseJob.steps
+    const mirrorSteps = mirrorJob.steps
 
     // Keep all post-checkout steps byte-identical between release.yml and china-mirror.yml.
     expect(mirrorSteps.slice(1)).toEqual(releaseSteps.slice(1))
 
     const downloadStep = releaseSteps.find(step => step.name === 'Download and verify published release assets')
+    expect(downloadStep?.run).toContain('rm -rf "$RUNNER_TEMP/mirror"')
     expect(downloadStep?.run).toContain('sha256sum -c SHA256SUMS.txt')
 
     const syncStep = releaseSteps.find(step => step.name === 'Publish and verify installers on dl.lven.asia')
@@ -88,5 +96,9 @@ describe('China CDN release sync (dl.lven.asia)', () => {
     for (const secret of REQUIRED_CDN_SECRETS) {
       expect(envValues, `sync step env must wire secrets.${secret}`).toContain(`secrets.${secret}`)
     }
+
+    const cleanupStep = releaseSteps.find(step => step.name === 'Clean temporary release assets')
+    expect(cleanupStep?.if).toBe('always()')
+    expect(cleanupStep?.run).toContain('rm -rf "$RUNNER_TEMP/mirror"')
   })
 })

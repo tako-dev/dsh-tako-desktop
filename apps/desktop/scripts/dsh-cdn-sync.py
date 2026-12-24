@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Publish DSH Tako GitHub Release installers to dl.lven.asia (R2 + DogeCloud OSS).
+"""Publish DSH Tako GitHub Release installers to dl.lven.asia (R2 + DogeCloud CDN).
 
 Uploads the macOS arm64 DMG and Windows x64 EXE from a verified GitHub Release
-asset directory to both Cloudflare R2 and DogeCloud OSS using the shared layout:
+asset directory under the shared layout:
   apps/dsh-tako/macos-arm64/<version>/DSH-Tako-<version>-mac-arm64[-unsigned].dmg
   apps/dsh-tako/windows-x64/<version>/DSH-Tako-<version>-win-x64.exe
   apps/dsh-tako/latest.json
 
-Verifies local SHA-256 against SHA256SUMS.txt before upload, refuses to downgrade
-apps/dsh-tako/latest.json unless --force-older is passed, triggers a DogeCloud CDN
-URL refresh, verifies HEAD 200, Range 206, and full-body SHA-256 on dl.lven.asia,
-and prunes older version directories after verification succeeds.
+Atomic publish sequence:
+  1. Verify local SHA-256 against SHA256SUMS.txt and check remote latest.json
+     downgrade guard (refusing to regress unless --force-older is passed).
+  2. Upload immutable installers to Cloudflare R2 (default; DogeCloud OSS pulls
+     binaries on demand via mirror-storage; pass --upload-binaries-to-doge on
+     China/HK runners to also push binaries directly to DogeCloud OSS).
+  3. When --verify is set, verify every installer URL on dl.lven.asia (HEAD 200,
+     Range 206, and full-body SHA-256 matching SHA256SUMS.txt) BEFORE flipping
+     latest.json.
+  4. Upload apps/dsh-tako/latest.json to both R2 and DogeCloud OSS, submit a
+     DogeCloud CDN URL refresh, and verify latest.json consistency.
+  5. Prune older version directories on both R2 and DogeCloud OSS.
 
 Zero third-party Python dependencies (stdlib + aws CLI on GitHub-hosted runners).
 """
@@ -18,41 +26,61 @@ Zero third-party Python dependencies (stdlib + aws CLI on GitHub-hosted runners)
 from __future__ import annotations
 
 import argparse
-import atexit
 from dataclasses import dataclass
 import hashlib
-import hmac
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
-import time
-import urllib.error
-import urllib.parse
 import urllib.request
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+
+
+def _load_sibling_module(name: str, filename: str):
+    existing = sys.modules.get(name)
+    if existing is not None:
+        return existing
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS_DIR / filename)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_STORAGE = _load_sibling_module("dsh_cdn_storage", "dsh_cdn_storage.py")
+_VERIFY = _load_sibling_module("dsh_cdn_verify", "dsh_cdn_verify.py")
+
+S3Client = _STORAGE.S3Client
+build_targets = _STORAGE.build_targets
+dogecloud_api_request = _STORAGE.dogecloud_api_request
+fetch_dogecloud_s3_credentials = _STORAGE.fetch_dogecloud_s3_credentials
+infer_s3_region = _STORAGE.infer_s3_region
+refresh_dogecloud_cdn_urls = _STORAGE.refresh_dogecloud_cdn_urls
+
+DEFAULT_VERIFY_RETRIES = _VERIFY.DEFAULT_VERIFY_RETRIES
+DEFAULT_VERIFY_DELAY = _VERIFY.DEFAULT_VERIFY_DELAY
+HEAD_TIMEOUT_SECONDS = _VERIFY.HEAD_TIMEOUT_SECONDS
+RANGE_TIMEOUT_SECONDS = _VERIFY.RANGE_TIMEOUT_SECONDS
+RANGE_PROBE_MAX_BYTES = _VERIFY.RANGE_PROBE_MAX_BYTES
+_verify_single_asset_once = _VERIFY.verify_single_asset_once
+verify_installers_on_cdn = _VERIFY.verify_installers_on_cdn
+_verify_manifest_once = _VERIFY.verify_manifest_once
+verify_manifest_on_cdn = _VERIFY.verify_manifest_on_cdn
 
 DEFAULT_CDN_BASE = "https://dl.lven.asia"
 DEFAULT_KEY_PREFIX = "apps/dsh-tako"
 DEFAULT_GITHUB_REPO = "tako-dev/dsh-tako-desktop"
 DEFAULT_KEEP_VERSIONS = 2
 
-DOGECLOUD_API_BASE = "https://api.dogecloud.com"
-DOGE_TMP_TOKEN_PATH = "/auth/tmp_token.json"
-DOGE_REFRESH_ADD_PATH = "/cdn/refresh/add.json"
-
 BINARY_CACHE_CONTROL = "public, max-age=31536000, immutable"
 R2_MANIFEST_CACHE_CONTROL = "public, max-age=300"
 DOGE_MANIFEST_CACHE_CONTROL = "public, max-age=120"
 MANIFEST_CONTENT_TYPE = "application/json; charset=utf-8"
-
-API_TIMEOUT_SECONDS = 60
-UPLOAD_TIMEOUT_SECONDS = 300
-UPLOAD_TIMEOUT_FLOOR_BPS = 256 * 1024
-AWS_MAX_ATTEMPTS = 3
-RANGE_PROBE_MAX_BYTES = 65536
 
 STABLE_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -147,18 +175,12 @@ def select_release_assets(
     elif mac_unsigned in sums:
         mac_name = mac_unsigned
     else:
-        raise RuntimeError(
-            f"SHA256SUMS.txt for {tag} is missing {mac_signed} (or {mac_unsigned})"
-        )
+        raise RuntimeError(f"SHA256SUMS.txt for {tag} is missing {mac_signed} (or {mac_unsigned})")
     if win_exe not in sums:
         raise RuntimeError(f"SHA256SUMS.txt for {tag} is missing {win_exe}")
 
-    specs = [
-        (mac_name, "macos-arm64", "mac-arm64"),
-        (win_exe, "windows-x64", "win-x64"),
-    ]
     selected: list[ReleaseAsset] = []
-    for name, platform, role in specs:
+    for name, platform, role in ((mac_name, "macos-arm64", "mac-arm64"), (win_exe, "windows-x64", "win-x64")):
         expected_sha = sums[name]
         local_path: Path | None = None
         size: int | None = None
@@ -282,10 +304,7 @@ def select_keys_to_prune(
     if len(by_version) <= keep:
         return []
 
-    retained: set[str] = set()
-    if current_version in by_version:
-        retained.add(current_version)
-
+    retained: set[str] = {current_version} if current_version in by_version else set()
     others = sorted(
         ((ver, meta[0]) for ver, meta in by_version.items() if ver not in retained),
         key=lambda item: (parse_version_tuple(item[0]) or (0, 0, 0), item[1], item[0]),
@@ -303,483 +322,44 @@ def select_keys_to_prune(
     return sorted(to_delete)
 
 
-def infer_s3_region(endpoint_url: str, explicit_region: str | None = None) -> str:
-    if explicit_region and explicit_region.strip():
-        return explicit_region.strip()
-    match = re.search(r"cos\.([a-z0-9-]+)\.myqcloud\.com", endpoint_url, re.IGNORECASE)
-    if match:
-        return match.group(1)
-    match = re.search(r"oss-([a-z0-9-]+)\.aliyuncs\.com", endpoint_url, re.IGNORECASE)
-    if match:
-        return f"oss-{match.group(1)}"
-    return "auto"
-
-
-def dogecloud_api_request(
-    access_key: str,
-    secret_key: str,
-    api_path: str,
-    data: dict | None = None,
-    *,
-    json_mode: bool = True,
-    timeout: float = 20.0,
-    opener=urllib.request.urlopen,
-) -> dict:
-    if data is None:
-        method = "GET"
-        body = ""
-        headers: dict[str, str] = {}
-    else:
-        method = "POST"
-        if json_mode:
-            body = json.dumps(data, separators=(",", ":"))
-            content_type = "application/json"
-        else:
-            body = urllib.parse.urlencode(data)
-            content_type = "application/x-www-form-urlencoded"
-        headers = {"Content-Type": content_type}
-    sign_str = f"{api_path}\n{body}"
-    sig = hmac.new(secret_key.encode("utf-8"), sign_str.encode("utf-8"), hashlib.sha1).hexdigest()
-    headers["Authorization"] = f"TOKEN {access_key}:{sig}"
-    req = urllib.request.Request(
-        f"{DOGECLOUD_API_BASE}{api_path}",
-        data=body.encode("utf-8") if method == "POST" else None,
-        headers=headers,
-        method=method,
-    )
-    with opener(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-def fetch_dogecloud_s3_credentials(
-    access_key: str,
-    secret_key: str,
-    bucket_name: str,
-    *,
-    opener=urllib.request.urlopen,
-) -> tuple[str, str, str, dict[str, str]]:
-    payload = dogecloud_api_request(
-        access_key,
-        secret_key,
-        DOGE_TMP_TOKEN_PATH,
-        {"channel": "OSS_FULL", "scopes": [f"{bucket_name}:*"]},
-        json_mode=True,
-        opener=opener,
-    )
-    if payload.get("code") != 200:
-        raise RuntimeError(f"DogeCloud tmp_token failed: {payload.get('msg') or payload}")
-    data = payload.get("data") or {}
-    creds = data.get("Credentials") or {}
-    buckets = data.get("Buckets") or []
-    if not creds.get("accessKeyId") or not creds.get("secretAccessKey") or not buckets:
-        raise RuntimeError("DogeCloud tmp_token response missing Credentials or Buckets")
-    target = next((b for b in buckets if b.get("name") == bucket_name), buckets[0])
-    s3_bucket = str(target.get("s3Bucket") or "").strip()
-    s3_endpoint = str(target.get("s3Endpoint") or "").strip()
-    if not s3_bucket or not s3_endpoint:
-        raise RuntimeError(f"DogeCloud bucket metadata incomplete: {target}")
-    region = infer_s3_region(s3_endpoint)
-    env_overrides = {
-        "AWS_ACCESS_KEY_ID": str(creds["accessKeyId"]),
-        "AWS_SECRET_ACCESS_KEY": str(creds["secretAccessKey"]),
-        "AWS_SESSION_TOKEN": str(creds.get("sessionToken") or ""),
-        "AWS_DEFAULT_REGION": region,
-        "AWS_REQUEST_CHECKSUM_CALCULATION": "when_required",
-        "AWS_RESPONSE_CHECKSUM_VALIDATION": "when_required",
-    }
-    return s3_bucket, s3_endpoint, region, env_overrides
-
-
-def refresh_dogecloud_cdn_urls(
-    access_key: str,
-    secret_key: str,
-    urls: list[str],
-    *,
-    opener=urllib.request.urlopen,
-) -> tuple[bool, str]:
-    clean_urls = [u.strip() for u in urls if u and u.strip()]
-    if not clean_urls:
-        return True, "no urls"
-    try:
-        payload = dogecloud_api_request(
-            access_key,
-            secret_key,
-            DOGE_REFRESH_ADD_PATH,
-            {"rtype": "url", "urls": json.dumps(clean_urls, separators=(",", ":"))},
-            json_mode=False,
-            opener=opener,
-        )
-    except Exception as exc:
-        return False, f"DogeCloud CDN refresh request failed: {exc}"
-    if isinstance(payload, dict) and payload.get("code") == 200:
-        data = payload.get("data") or {}
-        task_id = data.get("task_id") or "unknown"
-        return True, f"task_id={task_id}, count={data.get('count', len(clean_urls))}"
-    return False, f"DogeCloud CDN refresh failed: {payload}"
-
-
-class S3Client:
-    def __init__(
-        self,
-        bucket: str,
-        endpoint_url: str,
-        region: str = "auto",
-        env_overrides: dict[str, str] | None = None,
-        multipart_threshold_mb: int = 5,
-        max_concurrency: int = 2,
-    ) -> None:
-        self.bucket = bucket
-        self.endpoint_url = endpoint_url
-        self.region = region
-        self.env = os.environ.copy()
-        self.env.setdefault("AWS_REQUEST_CHECKSUM_CALCULATION", "when_required")
-        self.env.setdefault("AWS_RESPONSE_CHECKSUM_VALIDATION", "when_required")
-        if env_overrides:
-            self.env.update({k: v for k, v in env_overrides.items() if v is not None})
-        self._cfg_path: str | None = None
-        lower_ep = endpoint_url.lower()
-        if "myqcloud.com" in lower_ep or "aliyuncs.com" in lower_ep:
-            cfg_file = tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", prefix="dsh-aws-cfg-", suffix=".ini", delete=False
-            )
-            cfg_file.write(
-                f"[default]\nregion = {region}\nretry_mode = standard\nmax_attempts = 6\n"
-                "s3 =\n"
-                "    addressing_style = virtual\n"
-                "    multipart_chunksize = 5MB\n"
-                f"    multipart_threshold = {multipart_threshold_mb}MB\n"
-                f"    max_concurrent_requests = {max_concurrency}\n"
-            )
-            cfg_file.close()
-            self._cfg_path = cfg_file.name
-            self.env["AWS_CONFIG_FILE"] = cfg_file.name
-            atexit.register(self.close)
-
-    def close(self) -> None:
-        if self._cfg_path:
-            try:
-                os.unlink(self._cfg_path)
-            except OSError:
-                pass
-            self._cfg_path = None
-
-    def _base_cmd(self) -> list[str]:
-        return ["aws", "--endpoint-url", self.endpoint_url, "--region", self.region]
-
-    def _run_with_timeout(
-        self,
-        cmd: list[str],
-        *,
-        key: str,
-        timeout: float,
-        capture: bool,
-        check: bool,
-        attempts: int = AWS_MAX_ATTEMPTS,
-    ) -> subprocess.CompletedProcess:
-        last_timeout: subprocess.TimeoutExpired | None = None
-        start = time.monotonic()
-        for attempt in range(1, max(1, attempts) + 1):
-            try:
-                if capture:
-                    return subprocess.run(
-                        cmd, capture_output=True, text=True, check=check, env=self.env, timeout=timeout
-                    )
-                return subprocess.run(cmd, check=check, env=self.env, timeout=timeout)
-            except subprocess.TimeoutExpired as exc:
-                last_timeout = exc
-                if attempt < max(1, attempts):
-                    print(
-                        f"[retry] aws operation timed out after {timeout:.0f}s for {key} "
-                        f"(attempt {attempt}/{attempts}); retrying...",
-                        file=sys.stderr,
-                    )
-        elapsed = time.monotonic() - start
-        assert last_timeout is not None
-        raise RuntimeError(
-            f"aws operation for {key} timed out after {elapsed:.0f}s"
-        ) from last_timeout
-
-    def head_object(self, key: str) -> dict | None:
-        cmd = self._base_cmd() + ["s3api", "head-object", "--bucket", self.bucket, "--key", key]
-        res = self._run_with_timeout(cmd, key=key, timeout=API_TIMEOUT_SECONDS, capture=True, check=False)
-        if res.returncode != 0:
-            return None
-        try:
-            return json.loads(res.stdout)
-        except json.JSONDecodeError:
-            return {}
-
-    def get_object_bytes(self, key: str) -> bytes | None:
-        with tempfile.NamedTemporaryFile(prefix="dsh-s3-get-", delete=False) as tmp:
-            tmp_path = tmp.name
-        try:
-            cmd = self._base_cmd() + ["s3", "cp", f"s3://{self.bucket}/{key}", tmp_path]
-            res = self._run_with_timeout(
-                cmd, key=key, timeout=API_TIMEOUT_SECONDS, capture=True, check=False
-            )
-            if res.returncode != 0:
-                stderr = res.stderr or ""
-                if any(token in stderr for token in ("404", "Not Found", "NoSuchKey")):
-                    return None
-                raise RuntimeError(f"failed to read s3://{self.bucket}/{key}: {stderr.strip()}")
-            return Path(tmp_path).read_bytes()
-        finally:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-
-    def upload_file(
-        self,
-        local_path: Path,
-        key: str,
-        *,
-        cache_control: str,
-        content_type: str | None = None,
-        metadata: dict[str, str] | None = None,
-    ) -> None:
-        cmd = self._base_cmd() + [
-            "s3", "cp", str(local_path), f"s3://{self.bucket}/{key}",
-            "--cache-control", cache_control,
-        ]
-        if content_type:
-            cmd.extend(["--content-type", content_type])
-        if metadata:
-            cmd.extend(["--metadata", ",".join(f"{k}={v}" for k, v in metadata.items())])
-        size = local_path.stat().st_size if local_path.exists() else 0
-        timeout = max(UPLOAD_TIMEOUT_SECONDS, int(size // UPLOAD_TIMEOUT_FLOOR_BPS))
-        last_err: Exception | None = None
-        for attempt in range(1, AWS_MAX_ATTEMPTS + 1):
-            try:
-                subprocess.run(cmd, check=True, env=self.env, timeout=timeout)
-                return
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-                last_err = exc
-                if attempt < AWS_MAX_ATTEMPTS:
-                    print(
-                        f"[retry] upload attempt {attempt}/{AWS_MAX_ATTEMPTS} failed for {key}; retrying...",
-                        file=sys.stderr,
-                    )
-        assert last_err is not None
-        raise RuntimeError(f"upload failed for {key} after {AWS_MAX_ATTEMPTS} attempts: {last_err}") from last_err
-
-    def list_objects(self, prefix: str) -> list[dict]:
-        cmd = self._base_cmd() + ["s3api", "list-objects-v2", "--bucket", self.bucket, "--prefix", prefix]
-        res = self._run_with_timeout(cmd, key=prefix, timeout=API_TIMEOUT_SECONDS, capture=True, check=True)
-        if not res.stdout.strip():
-            return []
-        return list(json.loads(res.stdout).get("Contents") or [])
-
-    def delete_object(self, key: str) -> None:
-        cmd = self._base_cmd() + ["s3api", "delete-object", "--bucket", self.bucket, "--key", key]
-        self._run_with_timeout(cmd, key=key, timeout=API_TIMEOUT_SECONDS, capture=False, check=True)
-
-
-def build_targets(required: set[str], *, opener=urllib.request.urlopen) -> list[tuple[str, S3Client]]:
-    targets: list[tuple[str, S3Client]] = []
-    r2_bucket = os.environ.get("R2_BUCKET", "").strip()
-    r2_endpoint = os.environ.get("R2_ENDPOINT_URL", "").strip()
-    if r2_bucket and r2_endpoint:
-        r2_env: dict[str, str] = {}
-        if os.environ.get("R2_ACCESS_KEY_ID"):
-            r2_env["AWS_ACCESS_KEY_ID"] = os.environ["R2_ACCESS_KEY_ID"].strip()
-        if os.environ.get("R2_SECRET_ACCESS_KEY"):
-            r2_env["AWS_SECRET_ACCESS_KEY"] = os.environ["R2_SECRET_ACCESS_KEY"].strip()
-        region = infer_s3_region(r2_endpoint, os.environ.get("AWS_DEFAULT_REGION"))
-        targets.append(("r2", S3Client(bucket=r2_bucket, endpoint_url=r2_endpoint, region=region, env_overrides=r2_env)))
-    elif "r2" in required:
-        raise RuntimeError("R2 target required but R2_BUCKET/R2_ENDPOINT_URL are not configured")
-
-    doge_ak = os.environ.get("DOGE_ACCESS_KEY", "").strip()
-    doge_sk = os.environ.get("DOGE_SECRET_KEY", "").strip()
-    doge_bucket = os.environ.get("DOGE_OSS_BUCKET", "").strip()
-    if doge_ak and doge_sk and doge_bucket:
-        print(f"[auth] exchanging DogeCloud STS token for OSS space '{doge_bucket}'")
-        sb, ep, reg, env = fetch_dogecloud_s3_credentials(doge_ak, doge_sk, doge_bucket, opener=opener)
-        print(f"[auth] DogeCloud S3 target: s3://{sb} ({ep}, region={reg})")
-        targets.append(("dogecloud", S3Client(bucket=sb, endpoint_url=ep, region=reg, env_overrides=env)))
-    elif "doge" in required:
-        raise RuntimeError(
-            "DogeCloud target required but DOGE_ACCESS_KEY/DOGE_SECRET_KEY/DOGE_OSS_BUCKET are not configured"
-        )
-    return targets
-
-
-def _verify_single_asset_once(asset: ReleaseAsset, *, opener=urllib.request.urlopen) -> tuple[int, int, str]:
-    headers = {"User-Agent": "dsh-tako-cdn-verify/1.0"}
-    head_req = urllib.request.Request(asset.cdn_url, method="HEAD", headers=headers)
-    with opener(head_req, timeout=30) as resp:
-        if resp.status != 200:
-            raise RuntimeError(f"HEAD {asset.cdn_url} returned {resp.status}, expected 200")
-        raw_len = resp.headers.get("Content-Length")
-        if raw_len is None or not str(raw_len).isdigit():
-            raise RuntimeError(f"HEAD {asset.cdn_url} missing numeric Content-Length")
-        content_len = int(raw_len)
-        if asset.size is not None and content_len != asset.size:
-            raise RuntimeError(
-                f"HEAD {asset.cdn_url} Content-Length {content_len} != expected {asset.size}"
-            )
-
-    probe_end = min(RANGE_PROBE_MAX_BYTES - 1, max(0, content_len - 1))
-    range_req = urllib.request.Request(
-        asset.cdn_url,
-        method="GET",
-        headers={**headers, "Range": f"bytes=0-{probe_end}"},
-    )
-    with opener(range_req, timeout=60) as resp:
-        if resp.status != 206:
-            raise RuntimeError(f"Range GET {asset.cdn_url} returned {resp.status}, expected 206")
-        content_range = str(resp.headers.get("Content-Range") or "")
-        expected_range = f"bytes 0-{probe_end}/{content_len}"
-        if content_range != expected_range:
-            raise RuntimeError(
-                f"Range GET {asset.cdn_url} Content-Range {content_range!r} != {expected_range!r}"
-            )
-        chunk = resp.read()
-        if len(chunk) != probe_end + 1:
-            raise RuntimeError(
-                f"Range GET {asset.cdn_url} body length {len(chunk)} != {probe_end + 1}"
-            )
-
-    get_req = urllib.request.Request(asset.cdn_url, method="GET", headers=headers)
-    digest = hashlib.sha256()
-    downloaded = 0
-    with opener(get_req, timeout=600) as resp:
-        if resp.status != 200:
-            raise RuntimeError(f"GET {asset.cdn_url} returned {resp.status}, expected 200")
-        while True:
-            buf = resp.read(1024 * 1024)
-            if not buf:
-                break
-            downloaded += len(buf)
-            digest.update(buf)
-    actual_sha = digest.hexdigest()
-    if downloaded != content_len:
-        raise RuntimeError(f"GET {asset.cdn_url} downloaded {downloaded} B != Content-Length {content_len} B")
-    if actual_sha != asset.sha256:
-        raise RuntimeError(
-            f"SHA-256 mismatch for {asset.cdn_url}: expected {asset.sha256}, got {actual_sha}"
-        )
-    return content_len, probe_end + 1, actual_sha
-
-
-def _verify_manifest_once(
-    manifest_url: str,
-    expected_manifest: dict,
-    *,
-    attempt: int,
-    opener=urllib.request.urlopen,
-) -> tuple[bool, bool, str]:
-    sep = "&" if "?" in manifest_url else "?"
-    origin_url = f"{manifest_url}{sep}cb={expected_manifest['version']}-{int(time.time())}-{attempt}"
-
-    def _matches(url: str) -> tuple[bool, str]:
-        req = urllib.request.Request(
-            url,
-            method="GET",
-            headers={"User-Agent": "dsh-tako-cdn-verify/1.0", "Cache-Control": "no-cache"},
-        )
-        with opener(req, timeout=30) as resp:
-            if resp.status != 200:
-                return False, f"HTTP {resp.status}"
-            data = json.loads(resp.read().decode("utf-8"))
-        if data.get("tag") != expected_manifest["tag"] or data.get("version") != expected_manifest["version"]:
-            return False, f"tag/version mismatch ({data.get('tag')!r})"
-        actual_assets = {a.get("name"): a for a in (data.get("assets") or []) if isinstance(a, dict)}
-        expected_assets = {a["name"]: a for a in expected_manifest["assets"]}
-        if set(actual_assets) != set(expected_assets):
-            return False, "asset list mismatch"
-        for name, exp in expected_assets.items():
-            act = actual_assets[name]
-            for field in ("platform", "role", "url", "githubUrl", "sha256"):
-                if act.get(field) != exp.get(field):
-                    return False, f"{name}.{field} mismatch"
-            if exp.get("size") is not None and act.get("size") != exp.get("size"):
-                return False, f"{name}.size mismatch"
-        return True, "ok"
-
-    origin_ok, origin_msg = _matches(origin_url)
-    edge_ok, edge_msg = _matches(manifest_url)
-    return origin_ok, edge_ok, f"origin={origin_msg}, edge={edge_msg}"
-
-
-def verify_cdn_release(
-    *,
-    assets: list[ReleaseAsset],
-    manifest_url: str | None,
-    expected_manifest: dict | None,
-    retries: int = 6,
-    delay: float = 15.0,
-    strict_edge: bool = False,
-    opener=urllib.request.urlopen,
-) -> None:
-    total = max(1, retries)
-    for asset in assets:
-        last_err: Exception | None = None
-        for attempt in range(1, total + 1):
-            try:
-                size, range_bytes, sha = _verify_single_asset_once(asset, opener=opener)
-                print(
-                    f"[verify] OK {asset.cdn_url} (HEAD 200, size={size} B, "
-                    f"Range 206={range_bytes} B, sha256={sha})"
-                )
-                last_err = None
-                break
-            except Exception as exc:
-                last_err = exc
-                if attempt < total:
-                    print(
-                        f"[verify] {asset.cdn_url} attempt {attempt}/{total} failed: {exc}; "
-                        f"retry in {delay:.0f}s",
-                        file=sys.stderr,
-                    )
-                    time.sleep(delay)
-        if last_err is not None:
-            raise RuntimeError(f"CDN verification failed for {asset.cdn_url}: {last_err}") from last_err
-
-    if manifest_url and expected_manifest:
-        origin_ok = False
-        edge_ok = False
-        last_detail = ""
-        for attempt in range(1, total + 1):
-            try:
-                origin_ok, edge_ok, last_detail = _verify_manifest_once(
-                    manifest_url, expected_manifest, attempt=attempt, opener=opener
-                )
-            except Exception as exc:
-                origin_ok, edge_ok, last_detail = False, False, str(exc)
-            if origin_ok and edge_ok:
-                print(f"[verify] OK {manifest_url} ({last_detail})")
-                return
-            if attempt < total:
-                print(
-                    f"[verify] {manifest_url} attempt {attempt}/{total} ({last_detail}); "
-                    f"retry in {delay:.0f}s",
-                    file=sys.stderr,
-                )
-                time.sleep(delay)
-        if not origin_ok:
-            raise RuntimeError(f"Manifest origin verification failed for {manifest_url}: {last_detail}")
-        warn = f"Manifest origin verified but bare edge URL {manifest_url} still stale ({last_detail})"
-        print(f"[warn] {warn}", file=sys.stderr)
-        if strict_edge:
-            raise RuntimeError(warn)
-
-
-def sync_release(
+def upload_installers(
     *,
     tag: str,
     assets: list[ReleaseAsset],
-    manifest: dict,
-    manifest_key: str,
     targets: list[tuple[str, S3Client]],
-    force_older: bool = False,
+    upload_binaries_to_doge: bool = False,
 ) -> set[str]:
-    version = parse_stable_tag(tag)
-    for name, s3 in targets:
-        remote_raw = s3.get_object_bytes(manifest_key)
-        check_remote_latest_downgrade(remote_raw, version, force_older=force_older)
+    binary_targets = [
+        (name, s3) for name, s3 in targets if name != "dogecloud" or upload_binaries_to_doge
+    ]
+    if not binary_targets:
+        raise RuntimeError("No binary upload target available (configure R2 or pass --upload-binaries-to-doge)")
+    synced: set[str] = set()
+    for name, s3 in binary_targets:
+        print(f"=== [{name}] uploading {len(assets)} installer(s) for {tag} to s3://{s3.bucket}")
+        for asset in assets:
+            assert asset.local_path is not None and asset.size is not None
+            head = s3.head_object(asset.object_key)
+            meta = {k.lower(): str(v).lower() for k, v in ((head or {}).get("Metadata") or {}).items()}
+            meta_sha = meta.get("sha256")
+            if head is not None and head.get("ContentLength") == asset.size and (not meta_sha or meta_sha == asset.sha256):
+                print(f"  [{name}] [skip] {asset.object_key} ({asset.size} B)")
+            else:
+                print(f"  [{name}] [put]  {asset.object_key} ({asset.size} B)")
+                s3.upload_file(
+                    asset.local_path,
+                    asset.object_key,
+                    cache_control=BINARY_CACHE_CONTROL,
+                    content_type="application/octet-stream",
+                    metadata={"sha256": asset.sha256},
+                )
+        synced.add(name)
+    return synced
 
+
+def upload_manifest(
+    *, manifest: dict, manifest_key: str, targets: list[tuple[str, S3Client]]
+) -> set[str]:
     manifest_raw = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     synced: set[str] = set()
     with tempfile.NamedTemporaryFile(
@@ -787,37 +367,12 @@ def sync_release(
     ) as tmp:
         tmp.write(manifest_raw)
         manifest_path = Path(tmp.name)
-
     try:
         for name, s3 in targets:
-            print(f"=== [{name}] uploading {len(assets)} installer(s) for {tag} to s3://{s3.bucket}")
-            for asset in assets:
-                assert asset.local_path is not None and asset.size is not None
-                head = s3.head_object(asset.object_key)
-                meta = {k.lower(): str(v).lower() for k, v in ((head or {}).get("Metadata") or {}).items()}
-                meta_sha = meta.get("sha256")
-                if (
-                    head is not None
-                    and head.get("ContentLength") == asset.size
-                    and (not meta_sha or meta_sha == asset.sha256)
-                ):
-                    print(f"  [{name}] [skip] {asset.object_key} ({asset.size} B)")
-                else:
-                    print(f"  [{name}] [put]  {asset.object_key} ({asset.size} B)")
-                    s3.upload_file(
-                        asset.local_path,
-                        asset.object_key,
-                        cache_control=BINARY_CACHE_CONTROL,
-                        content_type="application/octet-stream",
-                        metadata={"sha256": asset.sha256},
-                    )
             cache_ctrl = DOGE_MANIFEST_CACHE_CONTROL if name == "dogecloud" else R2_MANIFEST_CACHE_CONTROL
             print(f"  [{name}] [put]  {manifest_key}")
             s3.upload_file(
-                manifest_path,
-                manifest_key,
-                cache_control=cache_ctrl,
-                content_type=MANIFEST_CONTENT_TYPE,
+                manifest_path, manifest_key, cache_control=cache_ctrl, content_type=MANIFEST_CONTENT_TYPE
             )
             synced.add(name)
     finally:
@@ -839,16 +394,69 @@ def prune_old_versions(
     deleted: list[tuple[str, str]] = []
     for name, s3 in targets:
         for asset in assets:
-            list_prefix = (
-                f"{clean_prefix}/{asset.platform}/" if clean_prefix else f"{asset.platform}/"
-            )
-            existing = s3.list_objects(list_prefix)
-            stale_keys = select_keys_to_prune(existing, asset.version, keep_versions)
-            for stale in stale_keys:
+            list_prefix = f"{clean_prefix}/{asset.platform}/" if clean_prefix else f"{asset.platform}/"
+            for stale in select_keys_to_prune(s3.list_objects(list_prefix), asset.version, keep_versions):
                 print(f"[prune] [{name}] deleting stale s3://{s3.bucket}/{stale}")
                 s3.delete_object(stale)
                 deleted.append((name, stale))
     return deleted
+
+
+def publish_release(
+    *,
+    tag: str,
+    assets: list[ReleaseAsset],
+    manifest: dict,
+    manifest_key: str,
+    manifest_url: str,
+    targets: list[tuple[str, S3Client]],
+    key_prefix: str = DEFAULT_KEY_PREFIX,
+    keep_versions: int = DEFAULT_KEEP_VERSIONS,
+    force_older: bool = False,
+    upload_binaries_to_doge: bool = False,
+    verify: bool = False,
+    verify_retries: int = DEFAULT_VERIFY_RETRIES,
+    verify_delay: float = DEFAULT_VERIFY_DELAY,
+    skip_cdn_refresh: bool = False,
+    strict_cdn_refresh: bool = False,
+    strict_edge_verify: bool = False,
+    skip_prune: bool = False,
+    doge_ak: str = "",
+    doge_sk: str = "",
+    opener=urllib.request.urlopen,
+) -> None:
+    version = parse_stable_tag(tag)
+    for _, s3 in targets:
+        check_remote_latest_downgrade(s3.get_object_bytes(manifest_key), version, force_older=force_older)
+
+    upload_installers(
+        tag=tag, assets=assets, targets=targets, upload_binaries_to_doge=upload_binaries_to_doge
+    )
+    if verify:
+        verify_installers_on_cdn(assets, retries=verify_retries, delay=verify_delay, opener=opener)
+
+    manifest_synced = upload_manifest(manifest=manifest, manifest_key=manifest_key, targets=targets)
+    if "dogecloud" in manifest_synced and not skip_cdn_refresh and doge_ak and doge_sk:
+        ok, detail = refresh_dogecloud_cdn_urls(doge_ak, doge_sk, [manifest_url], opener=opener)
+        if ok:
+            print(f"[cdn-refresh] DogeCloud refresh submitted ({detail})")
+        else:
+            print(f"[warn] {detail}", file=sys.stderr)
+            if strict_cdn_refresh:
+                raise RuntimeError(detail)
+
+    if verify:
+        verify_manifest_on_cdn(
+            manifest_url,
+            manifest,
+            retries=verify_retries,
+            delay=verify_delay,
+            strict_edge=strict_edge_verify,
+            opener=opener,
+        )
+
+    if not skip_prune:
+        prune_old_versions(targets=targets, assets=assets, key_prefix=key_prefix, keep_versions=keep_versions)
 
 
 def load_sums_for_cli(args: argparse.Namespace) -> tuple[dict[str, str], Path | None]:
@@ -873,11 +481,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep-versions", type=int, default=DEFAULT_KEEP_VERSIONS)
     parser.add_argument("--force-older", action="store_true", help="Allow latest.json to move back to an older tag")
     parser.add_argument("--require", action="append", choices=["r2", "doge"], default=[])
+    parser.add_argument(
+        "--upload-binaries-to-doge",
+        action="store_true",
+        help="Also upload large installers directly to DogeCloud OSS (recommended only on HK/China runners)",
+    )
     parser.add_argument("--verify", action="store_true", help="Verify HEAD 200, Range 206, and SHA-256 on dl.lven.asia")
     parser.add_argument("--verify-only", action="store_true", help="Only verify dl.lven.asia without uploading")
     parser.add_argument("--skip-manifest-verify", action="store_true", help="Skip latest.json check during --verify-only")
-    parser.add_argument("--verify-retries", type=int, default=6)
-    parser.add_argument("--verify-delay", type=float, default=15.0)
+    parser.add_argument("--verify-retries", type=int, default=DEFAULT_VERIFY_RETRIES)
+    parser.add_argument("--verify-delay", type=float, default=DEFAULT_VERIFY_DELAY)
     parser.add_argument("--skip-cdn-refresh", action="store_true")
     parser.add_argument("--strict-cdn-refresh", action="store_true")
     parser.add_argument("--strict-edge-verify", action="store_true")
@@ -908,14 +521,15 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.verify_only:
-        verify_cdn_release(
-            assets=assets,
-            manifest_url=None if args.skip_manifest_verify else manifest_url,
-            expected_manifest=None if args.skip_manifest_verify else manifest,
-            retries=args.verify_retries,
-            delay=args.verify_delay,
-            strict_edge=args.strict_edge_verify,
-        )
+        verify_installers_on_cdn(assets, retries=args.verify_retries, delay=args.verify_delay)
+        if not args.skip_manifest_verify:
+            verify_manifest_on_cdn(
+                manifest_url,
+                manifest,
+                retries=args.verify_retries,
+                delay=args.verify_delay,
+                strict_edge=args.strict_edge_verify,
+            )
         return 0
 
     targets = build_targets(set(args.require))
@@ -923,43 +537,27 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError("No CDN targets configured (set R2_* and/or DOGE_* secrets)")
 
     try:
-        synced = sync_release(
+        publish_release(
             tag=args.tag,
             assets=assets,
             manifest=manifest,
             manifest_key=manifest_key,
+            manifest_url=manifest_url,
             targets=targets,
+            key_prefix=args.key_prefix,
+            keep_versions=args.keep_versions,
             force_older=args.force_older,
+            upload_binaries_to_doge=args.upload_binaries_to_doge,
+            verify=args.verify,
+            verify_retries=args.verify_retries,
+            verify_delay=args.verify_delay,
+            skip_cdn_refresh=args.skip_cdn_refresh,
+            strict_cdn_refresh=args.strict_cdn_refresh,
+            strict_edge_verify=args.strict_edge_verify,
+            skip_prune=args.skip_prune,
+            doge_ak=os.environ.get("DOGE_ACCESS_KEY", "").strip(),
+            doge_sk=os.environ.get("DOGE_SECRET_KEY", "").strip(),
         )
-        doge_ak = os.environ.get("DOGE_ACCESS_KEY", "").strip()
-        doge_sk = os.environ.get("DOGE_SECRET_KEY", "").strip()
-        if "dogecloud" in synced and not args.skip_cdn_refresh and doge_ak and doge_sk:
-            refresh_urls = [manifest_url, *(asset.cdn_url for asset in assets)]
-            ok, detail = refresh_dogecloud_cdn_urls(doge_ak, doge_sk, refresh_urls)
-            if ok:
-                print(f"[cdn-refresh] DogeCloud refresh submitted ({detail})")
-            else:
-                print(f"[warn] {detail}", file=sys.stderr)
-                if args.strict_cdn_refresh:
-                    raise RuntimeError(detail)
-
-        if args.verify:
-            verify_cdn_release(
-                assets=assets,
-                manifest_url=manifest_url,
-                expected_manifest=manifest,
-                retries=args.verify_retries,
-                delay=args.verify_delay,
-                strict_edge=args.strict_edge_verify,
-            )
-
-        if not args.skip_prune:
-            prune_old_versions(
-                targets=targets,
-                assets=assets,
-                key_prefix=args.key_prefix,
-                keep_versions=args.keep_versions,
-            )
     finally:
         for _, s3 in targets:
             s3.close()
