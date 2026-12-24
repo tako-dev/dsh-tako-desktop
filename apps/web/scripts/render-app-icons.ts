@@ -33,13 +33,13 @@ export const ICON_OUTPUT_DIRECTORY = fileURLToPath(new URL('../public/', import.
 const TILE_EDGE = 1024
 
 /** Corner radius in source units, matching `apps/desktop/resources/icon-macos.svg`. */
-const TILE_CORNER_RADIUS = 230
+const TILE_CORNER_RADIUS = 220
 
-/** Tile inset in the source canvas: the drop shadow occupies the surrounding band. */
+/** Tile inset in the source canvas: the surrounding margin keeps parity with the desktop master grid. */
 const TILE_INSET = { x: 40, y: 32 } as const
 
-/** Tile centre in source units, the fixed point of the maskable scale. */
-const TILE_CENTER = { x: TILE_INSET.x + TILE_EDGE / 2, y: TILE_INSET.y + TILE_EDGE / 2 } as const
+/** Tile centre in local tile coordinates, the fixed point of the maskable scale. */
+const TILE_LOCAL_CENTER = TILE_EDGE / 2
 
 /** Density at which the source's own 1:1 scale renders. */
 const SOURCE_DENSITY = 72
@@ -49,9 +49,9 @@ const RENDER_SCALE = 4
 
 /**
  * Fraction of a maskable icon the artwork keeps: the platform may crop the
- * border outside it. The tile's own ink reaches 0.461 of its edge from the
- * centre, so 0.868 is the largest scale a circular mask still shows whole;
- * `pwa-manifest.e2e.ts` checks the committed artwork against that circle.
+ * border outside it. The subject reaches 0.404 of the tile edge from the
+ * centre, so 0.82 keeps the entire octopus-and-whale mark comfortably inside
+ * the 0.40 circular safe zone checked by `pwa-manifest.e2e.ts`.
  */
 export const MASKABLE_ARTWORK_SCALE = 0.82
 
@@ -64,11 +64,14 @@ const SOURCE_ROOT = /^<svg[^>]*>/u
 /** Source definitions element, including attributes preserved during clip insertion. */
 const SOURCE_DEFINITIONS = /<defs(?:\s[^>]*)?>/u
 
-/** The tile group's drop shadow; stripped because a launcher icon has no window around it. */
-const TILE_SHADOW_GROUP = '<g filter="url(#filter0_d_1637_371)">'
+/** The tile container group inside the master SVG canvas. */
+const TILE_GROUP = '<g id="icon-tile"'
 
-/** The whale group inside the tile; the only element a maskable icon scales. */
-const TILE_ARTWORK_GROUP = '<g filter="url(#filter1_ddi_1637_371)">'
+/** The rounded tile background rect; squared off so opaque variants fill the corners. */
+const TILE_BACKGROUND_RECT = /<rect id="icon-tile-bg"([^>]*)\brx="[^"]*"/u
+
+/** The mascot artwork group inside the tile; the only element a maskable icon scales. */
+const TILE_ARTWORK_GROUP = '<g id="icon-artwork">'
 
 /** One committed install icon: the manifest or link member it serves and its edge in pixels. */
 export interface AppIconVariant {
@@ -101,25 +104,34 @@ function croppedRoot(): string {
 
 /** A scale about the tile centre, so a masked crop stays symmetric. */
 function aboutCenter(scale: number): string {
-  return `translate(${String(TILE_CENTER.x)} ${String(TILE_CENTER.y)}) scale(${String(scale)})`
-    + ` translate(${String(-TILE_CENTER.x)} ${String(-TILE_CENTER.y)})`
+  return `translate(${String(TILE_LOCAL_CENTER)} ${String(TILE_LOCAL_CENTER)}) scale(${String(scale)})`
+    + ` translate(${String(-TILE_LOCAL_CENTER)} ${String(-TILE_LOCAL_CENTER)})`
 }
 
 /** Replace the source root so the icon canvas is exactly the tile. */
-function reparent(source: string, tileGroup = '<g>'): string {
+function reparent(source: string, clipped = false): string {
   const trimmed = source.trim()
   const root = SOURCE_ROOT.exec(trimmed)
   if (root === null) throw new Error('app icons: the tile source has no root element')
-  if (!trimmed.includes(TILE_SHADOW_GROUP)) throw new Error('app icons: the tile source has no shadowed tile group')
+  if (!trimmed.includes(TILE_GROUP)) throw new Error('app icons: the tile source has no tile group')
+  if (!TILE_BACKGROUND_RECT.test(trimmed)) throw new Error('app icons: the tile source has no tile background rect')
   if (!trimmed.includes(TILE_ARTWORK_GROUP)) throw new Error('app icons: the tile source has no artwork group')
   if (!SOURCE_DEFINITIONS.test(trimmed)) throw new Error('app icons: the tile source has no definitions element')
-  return `${croppedRoot()}${trimmed.slice(root[0].length).replace(TILE_SHADOW_GROUP, tileGroup)}`
+  const squared = trimmed.slice(root[0].length).replace(TILE_BACKGROUND_RECT, '<rect id="icon-tile-bg"$1rx="0"')
+  const body = clipped
+    ? squared
+      .replace(SOURCE_DEFINITIONS, '$&<clipPath id="install-tile-clip"><rect'
+        + ` x="0" y="0" width="${String(TILE_EDGE)}" height="${String(TILE_EDGE)}"`
+        + ` rx="${String(TILE_CORNER_RADIUS)}"/></clipPath>`)
+      .replace(TILE_GROUP, `${TILE_GROUP} clip-path="url(#install-tile-clip)"`)
+    : squared
+  return `${croppedRoot()}${body}`
 }
 
 /**
  * Rewrite the tile source so the icon canvas is exactly the tile.
  * @param source - complete `icon.svg` document.
- * @returns an SVG document whose 1024-unit square is the tile without its shadow.
+ * @returns an SVG document whose 1024-unit square is the opaque full-bleed tile.
  */
 export function tileDocument(source: string): string {
   return reparent(source)
@@ -131,11 +143,7 @@ export function tileDocument(source: string): string {
  * @returns an SVG document with transparent rounded corners and unscaled artwork.
  */
 export function roundedDocument(source: string): string {
-  return reparent(source, '<g clip-path="url(#install-tile-clip)">')
-    .replace(SOURCE_DEFINITIONS, '$&<clipPath id="install-tile-clip"><rect'
-      + ` x="${String(TILE_INSET.x)}" y="${String(TILE_INSET.y)}"`
-      + ` width="${String(TILE_EDGE)}" height="${String(TILE_EDGE)}"`
-      + ` rx="${String(TILE_CORNER_RADIUS)}"/></clipPath>`)
+  return reparent(source, true)
 }
 
 /**
